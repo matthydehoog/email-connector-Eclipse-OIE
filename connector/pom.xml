@@ -23,10 +23,12 @@
     <oie.version>4.6.0</oie.version>
     <!--
       Code signing of the shared, server and client jars (launchers that check signatures refuse
-      unsigned extension jars). Off unless a keystore is given: -Dsign.keystore=... -Dsign.storepass=...
-      (or in ~/.m2/settings.xml). The signing profile below switches it on.
+      unsigned extension jars). Off unless a keystore is given: -Dsign.keystore=..., or in ~/.m2/settings.xml.
+      The signing profile below switches it on. The password comes from the SIGN_STOREPASS environment
+      variable (the release workflow), settings.xml or -Dsign.storepass=...
     -->
     <sign.skip>true</sign.skip>
+    <sign.storepass>${env.SIGN_STOREPASS}</sign.storepass>
     <sign.alias>x-connections</sign.alias>
     <sign.storetype>PKCS12</sign.storetype>
     <sign.tsa>http://timestamp.digicert.com</sign.tsa>
@@ -102,6 +104,22 @@
       <artifactId>junit-jupiter</artifactId>
       <version>5.10.2</version>
       <scope>test</scope>
+    </dependency>
+    <!--
+      Embedded POP3/IMAP/SMTP server for the integration tests. Its own mail implementation is excluded,
+      so the tests run against the angus-mail the connector ships.
+    -->
+    <dependency>
+      <groupId>com.icegreen</groupId>
+      <artifactId>greenmail-junit5</artifactId>
+      <version>2.1.17</version>
+      <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>org.eclipse.angus</groupId>
+          <artifactId>jakarta.mail</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
   </dependencies>
 

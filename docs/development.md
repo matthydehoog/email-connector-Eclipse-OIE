@@ -33,7 +33,7 @@ This guide is for people who build, change or release the Email Reader. For usin
 | `connector/webadmin/` | The settings panel for the OIE web administrator (`plugin.json`, `web/plugin.js`). |
 | `connector/assembly.xml` | How the extension zip is laid out. |
 | `oie.json` | The manifest for the OIE Community Store catalog. |
-| `.github/` | The catalog and Jira workflows and their scripts. |
+| `.github/` | The build, catalog and Jira workflows and their scripts. |
 
 `...` is `com/mirth/connect/connectors`.
 
@@ -43,7 +43,7 @@ This guide is for people who build, change or release the Email Reader. For usin
 
 - **JDK 11 or later.** The engine's own runtime (`<OIE_HOME>/jre`) includes `javac` and works as `JAVA_HOME`.
 - **Maven 3.9** or later.
-- **The OIE engine jars** in your local Maven repository, version `oie.version` from `connector/pom.xml` (now 4.6.0). They are not in Maven Central; install them from an OIE installation:
+- **The OIE engine jars** in your local Maven repository, version `oie.version` from `connector/pom.xml` (now 4.6.0). They are not in Maven Central. On Linux or macOS, `bash .github/scripts/install-oie-jars.sh 4.6.0` downloads the engine release from GitHub and installs them (the build workflow does the same). Or install them from an OIE installation:
 
 ```bash
 OIE_HOME="/opt/openintegrationengine"   # or "C:/Program Files/OpenIntegrationEngine"
@@ -64,7 +64,7 @@ cd connector
 mvn clean package
 ```
 
-The result is `connector/target/email-reader-connector-<version>.zip`. `package` runs the tests first; add `-DskipTests` to skip them, or `-o` to build offline.
+The result is `connector/target/email-reader-connector-<version>.zip`. `package` runs all tests first, including the GreenMail POP3/IMAP tests (see [Testing](#testing)); add `-DskipTests` to skip them, or `-o` to build offline. Build against another engine version with `-Doie.version=4.7.0` once its jars are installed.
 
 ### Signing
 
@@ -78,9 +78,9 @@ Signing is off unless a keystore is given:
 mvn clean package -Dsign.keystore=/path/to/codesign.p12 -Dsign.storepass=...
 ```
 
-or with `sign.skip=false`, `sign.keystore` and `sign.storepass` in a profile of `~/.m2/settings.xml`. The alias is `x-connections` (`-Dsign.alias` to change it). The build verifies the signatures and fails if one is missing. Check a zip by hand with `jarsigner -verify -certs emailreader-client.jar`.
+or with `sign.skip=false`, `sign.keystore` and `sign.storepass` in a profile of `~/.m2/settings.xml`. The password can also come from the `SIGN_STOREPASS` environment variable, which is how the release workflow passes it. The alias is `x-connections` (`-Dsign.alias` to change it). The build verifies the signatures and fails if one is missing. Check a zip by hand with `jarsigner -verify -certs emailreader-client.jar`.
 
-There is no build workflow, so build the release zip on a machine that has the key, and check it with `jarsigner` before you publish it. The keystore itself is never committed.
+For a version tag, `build.yml` builds and signs the release zip in the `release` environment, with the secrets `SIGNING_KEYSTORE_BASE64` (the PKCS12 file in base64) and `SIGNING_STOREPASS`. Without them the tag build fails, so a release is never published unsigned. To release by hand instead, build on a machine that has the key and check the zip with `jarsigner` before you publish it. The keystore itself is never committed.
 
 ### What is in the zip
 
@@ -244,9 +244,16 @@ cd connector
 mvn test
 ```
 
-`EmailPollerSourceMapTest` (JUnit 5, 3 tests) parses mails from text with `MimeMessage` and checks the source map: all variables for IMAP, the time zone of `sentDate`, and empty values for missing headers with POP3. It needs no mail server.
+All tests are JUnit 5 and run with every `mvn package`, locally and in the build workflow. None needs a real mailbox or network.
 
-The connection, the reading and the marking or deleting are not covered by automated tests: they need a mail server. Test them by hand (below), or add tests against an in-process mail server if you change that part.
+| Test | Covers |
+| --- | --- |
+| `EmailPollerTextTest` | `htmlToText` (script, style, head and comments dropped, line breaks for blocks and list items, table cells, entities) and `cleanText` (line endings, non-breaking spaces, characters illegal in XML, trailing spaces, blank lines). |
+| `EmailPollerXmlTest` | `toXml` for plain, HTML-only, `multipart/alternative` (plain wins, HTML as fallback) and `multipart/mixed` mail (attachments skipped); charsets (ISO-8859-1, windows-1252, quoted-printable, base64, missing and unknown charset as UTF-8); escaping of the headers, `]]>` in the body and characters illegal in XML. Mails are parsed from text with `MimeMessage`. |
+| `EmailPollerSourceMapTest` | The source map: all variables for IMAP, the time zone of `sentDate`, and empty values for missing headers with POP3. |
+| `EmailPollerGreenMailTest` | `EmailPoller.poll` against an embedded mail server ([GreenMail](https://greenmail-mail-test.github.io/greenmail/)) on free ports. POP3: fetch, the same mails again without *Delete after fetch*, deleting, a refused dispatch that stays on the server, *Only unread*/*Mark as read* ignored, a wrong password. IMAP: fetch without setting the read flag (peek), *Only unread*, *Mark as read*, a refused dispatch and a failing handler that leave the mail unread, *Delete after fetch* of dispatched mail only, another folder, a missing folder. |
+
+`toXml`, `htmlToText`, `cleanText` and `sourceMap` are package-private and static so the tests can call them without a server. GreenMail brings its own mail implementation; it is excluded in `pom.xml`, so the tests run against the `angus-mail` the connector ships. SSL/TLS connections are not covered: test those by hand (below).
 
 ## Trying it in OIE
 
@@ -258,10 +265,9 @@ The connection, the reading and the marking or deleting are not covered by autom
 
 ## GitHub workflows
 
-There is no build workflow in this repository; build and test locally before you push.
-
 | Workflow | Does |
 | --- | --- |
+| `build.yml` | On every push to `main`, every pull request and every version tag: builds and tests on OIE 4.6.0 with Java 17, and on 4.7.0 with Java 17 and 21. The engine jars come from the engine's GitHub release (`download-oie.sh`, `install-oie-jars.sh`) and are cached with the Maven repository. These builds are never signed. The 4.6.0 build runs `check-versions.sh` and keeps the unsigned zip as an artifact (`email-reader-unsigned`); a failed build keeps the test reports. On a tag `v<version>`, after all builds pass, the `sign` job builds and signs the release zip in the `release` environment (see *Signing*), and the `release` job creates the release with that zip and its SHA-256 (`release.sh`), then calls `catalog-pr.yml`. The workflow token is read-only; only the `release` job has `contents: write`. |
 | `catalog-pr.yml` | On a published release, files a pull request to the [OIE Community Store catalog](https://github.com/gibson9583/oie-community-catalog) from the fork `<owner>/oie-community-catalog`, using `oie.json` at the tag. Needs the secret `CATALOG_TOKEN` (a classic PAT with `public_repo`); skipped without it. |
 | `jira-issue.yml` | Creates a Jira issue for every new GitHub issue and comments its key. Needs the variables `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_PROJECT_KEY` and the secret `JIRA_API_TOKEN`. |
 
@@ -270,15 +276,15 @@ There is no build workflow in this repository; build and test locally before you
 ## Releasing
 
 1. **Branch and pull request.** Reference the issue (`Closes #n`).
-2. **Version.** Set the new version in all four places; nothing checks this automatically, so compare them:
+2. **Version.** Set the new version in all four places; `check-versions.sh` (run by the build workflow) fails when they differ:
    - `connector/pom.xml` (`<version>`)
    - `connector/src/main/resources/source.xml` (`<pluginVersion>`)
    - `oie.json` (`"version"`)
    - `connector/webadmin/plugin.json` (`"version"`)
 3. **Engine versions.** `<mirthVersion>` in `source.xml` lists every OIE version the extension may load on (now `4.6.0,4.7.0`). OIE only loads an extension whose list contains its **exact** version, so a new OIE release needs a new connector release.
-4. **Build and test** with `mvn clean package`, and try the zip in OIE.
+4. **Build and test** with `mvn clean package`, and try the zip in OIE. The pull request's build must be green.
 5. **Merge** the pull request.
-6. **Release** on GitHub with the zip and its checksum:
+6. **Release.** Push a tag `v<version>` on the merge commit: `build.yml` builds, tests and signs it, creates the release with the zip and its SHA-256, and files the catalog pull request. Edit the generated release notes afterwards. Or create the release by hand, with the zip and its checksum; a release that already has the zip is left as it is when the tag build runs:
 
    ```bash
    cd connector/target
@@ -288,7 +294,7 @@ There is no build workflow in this repository; build and test locally before you
    ```
 
    Release notes say what changed for the user, how to upgrade (install over the old version within 3.x and restart; channel settings are kept), and the SHA-256.
-7. **Catalog.** Publishing the release runs `catalog-pr.yml`. Check its pull request, and close earlier ones of this connector that are still open.
+7. **Catalog.** Publishing the release runs `catalog-pr.yml` (a release made by the tag build calls it directly). Check its pull request, and close earlier ones of this connector that are still open.
 8. **Jira.** Closing a GitHub issue does not close its Jira issue: set it to *Done* yourself.
 9. **Documentation.** Update the README when settings, the XML or the source map change.
 
