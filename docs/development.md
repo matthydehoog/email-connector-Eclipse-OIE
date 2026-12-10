@@ -209,7 +209,7 @@ Channels are stored with XStream, which **does not run constructors**. A field a
 - `getMailProtocol()` returns POP3 unless the field says IMAP, so channels saved before IMAP existed (2.0.0) stay POP3.
 - `getFolder()` returns `INBOX` when empty.
 - `unreadOnly` and `markAsRead` are primitives that are `false` in such old channels. That is harmless, because those channels are POP3, where both are ignored.
-- `afterProcessingAction` and `errorAction` are `null` in channels saved before the actions existed. `getAfterProcessingAction()` then derives the action from the older `deleteAfterFetch` (*Delete*) and `markAsRead` (*Mark as read*, IMAP), otherwise *None*; `getErrorAction()` returns *None*. `setAfterProcessingAction()` keeps `deleteAfterFetch` and `markAsRead` in step, so a channel still works after a downgrade. The web panel does the same in `normalizeActions()`.
+- `afterProcessingAction` and `errorAction` are `null` in channels saved before the actions existed. `getAfterProcessingAction()` then derives the action from the older `deleteAfterFetch` (*Delete*) and `markAsRead` (*Mark as read*, IMAP), otherwise *None*; `getErrorAction()` returns *None*. `setAfterProcessingAction()` keeps `deleteAfterFetch` and `markAsRead` in step, so a channel still works after a downgrade. The web panel does the same in `normalizeActions()`. `getMoveToFolder()` and `getErrorMoveToFolder()` return `Processed` and `Error` for `null`; `getMoveToFolder()` also for `true`/`false`, which a pre-release build of 3.2 stored when *Move to folder* was a Yes/No setting.
 
 The constructor sets the defaults for **new** channels, including a polling interval of 60 seconds instead of the engine's 5.
 

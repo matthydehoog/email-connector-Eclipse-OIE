@@ -82,4 +82,18 @@ class EmailReceiverPropertiesTest {
         assertFalse(properties.isDeleteAfterFetch());
         assertFalse(properties.isMarkAsRead());
     }
+
+    @Test
+    void moveToFoldersOfOlderChannelsGetTheDefaults() {
+        EmailReceiverProperties properties = saved(EmailReceiverProperties.MAIL_IMAP, false, true);
+        properties.setMoveToFolder(null);
+        properties.setErrorMoveToFolder(null);
+        assertEquals("Processed", properties.getMoveToFolder());
+        assertEquals("Error", properties.getErrorMoveToFolder());
+        // A pre-release build stored Move to folder as Yes/No.
+        properties.setMoveToFolder("false");
+        assertEquals("Processed", properties.getMoveToFolder());
+        properties.setMoveToFolder("Done");
+        assertEquals("Done", properties.getMoveToFolder());
+    }
 }

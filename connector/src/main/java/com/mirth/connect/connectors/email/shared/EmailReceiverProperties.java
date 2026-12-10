@@ -38,6 +38,8 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     public static final String ACTION_MARK_AS_READ = "MARK_AS_READ";
     public static final String ACTION_MOVE = "MOVE";
     public static final String ACTION_DELETE = "DELETE";
+    public static final String DEFAULT_MOVE_TO_FOLDER = "Processed";
+    public static final String DEFAULT_ERROR_MOVE_TO_FOLDER = "Error";
 
     private PollConnectorProperties pollConnectorProperties;
     private SourceConnectorProperties sourceConnectorProperties;
@@ -77,9 +79,9 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         unreadOnly = true;
         markAsRead = true;
         afterProcessingAction = ACTION_MARK_AS_READ;
-        moveToFolder = "Processed";
+        moveToFolder = DEFAULT_MOVE_TO_FOLDER;
         errorAction = ACTION_NONE;
-        errorMoveToFolder = "Error";
+        errorMoveToFolder = DEFAULT_ERROR_MOVE_TO_FOLDER;
     }
 
     /** The default port of a mail protocol, with or without SSL. */
@@ -154,9 +156,16 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         }
     }
 
-    /** IMAP only: the folder handled mail is moved to with the MOVE action. */
+    /**
+     * IMAP only: the folder handled mail is moved to with the MOVE action. "Processed" for a channel saved
+     * before this setting existed, and for one saved with a pre-release build of 3.2 in which moveToFolder was
+     * a Yes/No setting (stored as "true" or "false").
+     */
     public String getMoveToFolder() {
-        return moveToFolder == null ? "" : moveToFolder;
+        if (moveToFolder == null || "true".equals(moveToFolder) || "false".equals(moveToFolder)) {
+            return DEFAULT_MOVE_TO_FOLDER;
+        }
+        return moveToFolder;
     }
 
     public void setMoveToFolder(String moveToFolder) {
@@ -177,7 +186,7 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
 
     /** IMAP only: the folder failed mail is moved to with the MOVE error action. */
     public String getErrorMoveToFolder() {
-        return errorMoveToFolder == null ? "" : errorMoveToFolder;
+        return errorMoveToFolder == null ? DEFAULT_ERROR_MOVE_TO_FOLDER : errorMoveToFolder;
     }
 
     public void setErrorMoveToFolder(String errorMoveToFolder) {

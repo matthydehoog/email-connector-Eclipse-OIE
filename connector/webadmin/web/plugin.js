@@ -46,6 +46,13 @@ function afterProcessingAction(p) {
 function normalizeActions(p) {
   p.afterProcessingAction = afterProcessingAction(p);
   p.errorAction = errorOptions(p).some((o) => o.value === p.errorAction) ? p.errorAction : "NONE";
+  // Missing in older channels; a Yes/No value in channels saved with a pre-release build of 3.2.
+  if (p.moveToFolder == null || typeof p.moveToFolder === "boolean" || p.moveToFolder === "true" || p.moveToFolder === "false") {
+    p.moveToFolder = "Processed";
+  }
+  if (p.errorMoveToFolder == null) {
+    p.errorMoveToFolder = "Error";
+  }
   // The older settings stay in step, so a downgrade behaves alike.
   p.deleteAfterFetch = p.afterProcessingAction === "DELETE";
   p.markAsRead = p.afterProcessingAction === "MARK_AS_READ" || p.afterProcessingAction === "MOVE";
