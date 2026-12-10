@@ -1,0 +1,187 @@
+name: Build
+
+# Builds and tests every push and pull request against every engine version the connector declares
+# (mirthVersion in source.xml), including the GreenMail POP3/IMAP tests. A pushed version tag
+# (v3.1.3) also creates the GitHub release with the zip and its SHA-256 (see .github/scripts/release.sh);
+# a release written by hand that already has the zip is left alone. Follows the build of
+# Claude-plugin-Eclipse-OIE.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+# Read-only for every job; only the release job below gets write access, to create the release.
+permissions:
+  contents: read
+
+env:
+  # The engine version the released zip is compiled against: keep equal to oie.version in connector/pom.xml.
+  OIE_VERSION: 4.6.0
+
+jobs:
+  build:
+    name: Build (OIE ${{ matrix.oie }}, Java ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { oie: 4.6.0, java: '17', release: true }
+          - { oie: 4.7.0, java: '17' }
+          - { oie: 4.7.0, java: '21' }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-oie${{ matrix.oie }}-${{ hashFiles('connector/pom.xml') }}
+          restore-keys: maven-oie${{ matrix.oie }}-
+
+      # The engine jars are not in Maven Central: they come from the engine's GitHub release
+      # (download-oie.sh). The cached Maven repository usually has them already.
+      - name: Install the OIE engine jars
+        run: |
+          if [ -f ~/.m2/repository/com/mirth/connect/client-core/${{ matrix.oie }}/client-core-${{ matrix.oie }}.jar ]; then
+            echo "Engine jars ${{ matrix.oie }} restored from the cache"
+          else
+            bash .github/scripts/install-oie-jars.sh "${{ matrix.oie }}"
+          fi
+
+      - name: Check versions
+        if: matrix.release
+        env:
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+        run: bash .github/scripts/check-versions.sh "${TAG}"
+
+      # Always unsigned: this job runs for pull requests and pushes to main, and never sees the
+      # signing secrets. The signed zip for a release is built by the `sign` job below.
+      - name: Build and test
+        working-directory: connector
+        run: mvn -B package -Doie.version=${{ matrix.oie }}
+
+      - name: Keep the test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-oie${{ matrix.oie }}-java${{ matrix.java }}
+          path: connector/target/surefire-reports/
+
+      - name: Keep the zip
+        if: matrix.release
+        uses: actions/upload-artifact@v7
+        with:
+          name: email-reader-unsigned
+          path: connector/target/email-reader-connector-*.zip
+
+  # Only on a version tag, after every build above passed: builds the release zip against
+  # OIE_VERSION and signs the shared, server and client jars with the X Connections code-signing
+  # key (secrets SIGNING_KEYSTORE_BASE64, a PKCS12 file in base64, and SIGNING_STOREPASS). The
+  # `release` environment can hold those secrets and limit them to v* tags (see docs/development.md,
+  # Signing). A tag without the secrets fails here, so a release is always signed.
+  sign:
+    name: Sign the release zip
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Cache Maven repository
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-oie${{ env.OIE_VERSION }}-${{ hashFiles('connector/pom.xml') }}
+          restore-keys: maven-oie${{ env.OIE_VERSION }}-
+
+      - name: Install the OIE engine jars
+        run: |
+          if [ -f ~/.m2/repository/com/mirth/connect/client-core/${OIE_VERSION}/client-core-${OIE_VERSION}.jar ]; then
+            echo "Engine jars ${OIE_VERSION} restored from the cache"
+          else
+            bash .github/scripts/install-oie-jars.sh "${OIE_VERSION}"
+          fi
+
+      - name: Check versions
+        env:
+          TAG: ${{ github.ref_name }}
+        run: bash .github/scripts/check-versions.sh "${TAG}"
+
+      - name: Prepare the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          STOREPASS: ${{ secrets.SIGNING_STOREPASS }}
+        run: |
+          if [ -z "${KEYSTORE_BASE64}" ] || [ -z "${STOREPASS}" ]; then
+            echo "::error::A release must be signed, but the signing secrets are not set"
+            exit 1
+          fi
+          echo "${KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/codesign.p12"
+
+      # The tests ran in the build job for this same commit. The password reaches Maven through the
+      # environment (pom.xml reads sign.storepass from SIGN_STOREPASS), not the command line.
+      - name: Build and sign
+        working-directory: connector
+        env:
+          SIGN_STOREPASS: ${{ secrets.SIGNING_STOREPASS }}
+        run: mvn -B package -DskipTests -Doie.version="${OIE_VERSION}" -Dsign.keystore="${RUNNER_TEMP}/codesign.p12"
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/codesign.p12"
+
+      - name: Keep the signed zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: email-reader
+          path: connector/target/email-reader-connector-*.zip
+
+  release:
+    outputs:
+      created: ${{ steps.release.outputs.created }}
+    needs: sign
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # creating the release and uploading its assets
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: email-reader
+          path: connector/target
+
+      - name: Create the release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: bash .github/scripts/release.sh "${TAG}"
+
+  # Releases created above with GITHUB_TOKEN do not fire `release`, so call the catalog workflow here.
+  # A release published by hand fires `release` itself, and catalog-pr.yml runs on that.
+  catalog:
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    uses: ./.github/workflows/catalog-pr.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      CATALOG_TOKEN: ${{ secrets.CATALOG_TOKEN }}

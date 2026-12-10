@@ -50,7 +50,7 @@ import com.mirth.connect.connectors.email.shared.EmailReceiverProperties;
  */
 public class EmailPoller {
 
-    private final Logger logger = LogManager.getLogger(getClass());
+    private static final Logger logger = LogManager.getLogger(EmailPoller.class);
     private final boolean imap;
     private final String host;
     private final int port;
@@ -150,9 +150,9 @@ public class EmailPoller {
      * Serializes a JavaMail Message into a small, self-contained XML
      * document. This is deliberately simple - keep transformation logic
      * (parsing this XML, extracting attachments, etc.) in the channel's
-     * source transformer where it belongs, not in the plugin.
+     * source transformer where it belongs, not in the plugin. Package-private for the tests.
      */
-    private String toXml(Message message) throws MessagingException, IOException {
+    static String toXml(Message message) throws MessagingException, IOException {
         StringBuilder xml = new StringBuilder();
         xml.append("<email>\n");
         xml.append("  <subject>").append(escape(message.getSubject())).append("</subject>\n");
@@ -221,7 +221,7 @@ public class EmailPoller {
      * text) when no plain-text version exists. Attachments and non-text
      * parts are skipped.
      */
-    private String extractText(Part part) throws MessagingException, IOException {
+    private static String extractText(Part part) throws MessagingException, IOException {
         if (part.isMimeType("multipart/alternative")) {
             String plain = null;
             String fallback = "";
@@ -271,18 +271,18 @@ public class EmailPoller {
         return "";
     }
 
-    private Multipart openMultipart(Part part) throws MessagingException {
+    private static Multipart openMultipart(Part part) throws MessagingException {
         // Parse via a DataSource instead of getContent(): the engine ships an older
         // com.sun.mail / javax.activation on the shared classpath, and its mailcap
         // handlers clash with the jakarta.activation this plugin bundles.
         return new MimeMultipart(new MimePartDataSource((MimePart) part));
     }
 
-    private boolean isAttachment(Part part) throws MessagingException {
+    private static boolean isAttachment(Part part) throws MessagingException {
         return Part.ATTACHMENT.equalsIgnoreCase(part.getDisposition());
     }
 
-    private String readText(Part part) throws MessagingException, IOException {
+    private static String readText(Part part) throws MessagingException, IOException {
         try (InputStream in = part.getInputStream();
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             in.transferTo(out);
@@ -365,7 +365,7 @@ public class EmailPoller {
         return sb.toString();
     }
 
-    private Charset charsetOf(Part part) {
+    private static Charset charsetOf(Part part) {
         try {
             String contentType = part.getContentType();
             String charset = contentType == null ? null : new ContentType(contentType).getParameter("charset");
@@ -378,7 +378,7 @@ public class EmailPoller {
         return StandardCharsets.UTF_8;
     }
 
-    private String escape(String value) {
+    private static String escape(String value) {
         if (value == null) {
             return "";
         }
