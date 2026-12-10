@@ -79,19 +79,19 @@ public class EmailReceiver extends PollConnector {
         }
     }
 
-    /** Returns true when the mail was handed to the channel (safe to delete it from the server). */
-    private boolean dispatchMail(String rawXml, Map<String, Object> sourceMap) {
+    /** DISPATCHED when the mail was handed to the channel (safe to delete, mark or move it on the server). */
+    private EmailPoller.Result dispatchMail(String rawXml, Map<String, Object> sourceMap) {
         if (isTerminated()) {
-            return false;
+            return EmailPoller.Result.SKIPPED;
         }
 
         DispatchResult dispatchResult = null;
         try {
             dispatchResult = dispatchRawMessage(new RawMessage(rawXml, null, sourceMap));
-            return true;
+            return EmailPoller.Result.DISPATCHED;
         } catch (ChannelException e) {
-            // The engine has already logged the reason; leave the mail on the server.
-            return false;
+            // The engine has already logged the reason; the poller leaves the mail or moves it to the error folder.
+            return EmailPoller.Result.FAILED;
         } finally {
             finishDispatch(dispatchResult);
         }
