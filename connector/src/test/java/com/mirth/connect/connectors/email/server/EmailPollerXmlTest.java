@@ -286,6 +286,7 @@ class EmailPollerXmlTest {
         assertEquals("", element(xml, "cc"));
         assertEquals("", element(xml, "replyTo"));
         assertEquals("", element(xml, "messageId"));
+        assertEquals("", element(xml, "sentDate"));
         assertEquals("", element(xml, "sentDateIso"));
         assertEquals("", element(xml, "receivedDate"));
         assertEquals("", element(xml, "receivedDateIso"));

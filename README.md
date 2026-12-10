@@ -29,7 +29,7 @@ The extension lives in [`connector/`](connector).
 </email>
 ```
 
-- Every element is always there; it is empty when the mail has no value (no *Cc*, no *Reply-To*, ...).
+- Every element is always there; it is empty when the mail has no value (no *Cc*, no *Reply-To*, no *Date*, ...). Before 3.2, `<sentDate>` held the text `null` for a mail without a *Date* header.
 - Addresses are the bare addresses, comma separated.
 - `sentDate` and `receivedDate` use Java's date format, as `sentDate` always did, so existing transformers keep working. `sentDateIso` and `receivedDateIso` are the same dates in ISO 8601 with the offset of the engine's time zone, easy to parse in a transformer: `java.time.OffsetDateTime.parse(msg['sentDateIso'].toString())`.
 - `receivedDate` is when the mail arrived: for IMAP the date the server stored it; POP3 has no such date, so there it comes from the newest `Received` header (empty when the mail has none).

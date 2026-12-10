@@ -400,7 +400,7 @@ public class EmailPoller {
      * source transformer where it belongs, not in the plugin. Package-private for the tests.
      *
      * <p>{@code sentDate} keeps Java's {@link Date#toString()} format of the first versions, so existing
-     * transformers keep working; {@code receivedDate} uses the same format. {@code sentDateIso} and
+     * transformers keep working (empty, not "null", when the mail has no Date header); {@code receivedDate} uses the same format. {@code sentDateIso} and
      * {@code receivedDateIso} are ISO 8601 in {@code zone}. A value the mail does not have is an empty element.
      *
      * @param includeHeaders also add a {@code headers} element with every header of the mail, in order
@@ -416,7 +416,7 @@ public class EmailPoller {
         xml.append("  <cc>").append(escape(addressesToString(message.getRecipients(Message.RecipientType.CC)))).append("</cc>\n");
         xml.append("  <replyTo>").append(escape(replyTo(message))).append("</replyTo>\n");
         xml.append("  <messageId>").append(escape(messageId(message))).append("</messageId>\n");
-        xml.append("  <sentDate>").append(sent).append("</sentDate>\n");
+        xml.append("  <sentDate>").append(sent == null ? "" : sent.toString()).append("</sentDate>\n");
         xml.append("  <sentDateIso>").append(iso(sent, zone)).append("</sentDateIso>\n");
         xml.append("  <receivedDate>").append(received == null ? "" : received.toString()).append("</receivedDate>\n");
         xml.append("  <receivedDateIso>").append(iso(received, zone)).append("</receivedDateIso>\n");
