@@ -593,4 +593,105 @@ class EmailPollerGreenMailTest {
 
         assertEquals(List.of("Accepted"), subjects(inbox()));
     }
+
+    // --- Test Connection -----------------------------------------------------------------------
+
+    private String testConnection(EmailReceiverProperties properties) throws MessagingException {
+        properties.setPort(String.valueOf(port(properties)));
+        return EmailPoller.testConnection(properties);
+    }
+
+    @Test
+    void pop3TestConnectionCountsTheMails() throws Exception {
+        deliver("One");
+        deliver("Two");
+
+        String result = testConnection(pop3());
+
+        assertTrue(result.startsWith("Connected to the POP3 server 127.0.0.1:"), result);
+        assertTrue(result.contains("logged in as " + USER), result);
+        assertTrue(result.endsWith("The mailbox has 2 mails."), result);
+        assertEquals(2, stored().size());
+    }
+
+    @Test
+    void imapTestConnectionCountsUnreadAndChangesNothing() throws Exception {
+        deliver("Read");
+        deliver("New");
+        inbox().getMessages().get(0).setFlag(Flags.Flag.SEEN, true);
+        EmailReceiverProperties properties = imap();
+        properties.setAfterProcessingAction(ACTION_MOVE);
+        properties.setMoveToFolder("Processed");
+        properties.setErrorAction(ACTION_MOVE);
+        properties.setErrorMoveToFolder("Error");
+        greenMail.getManagers().getImapHostManager().createMailbox(user, "Error");
+
+        String result = testConnection(properties);
+
+        assertTrue(result.contains("Folder \"INBOX\": 2 mails, 1 unread."), result);
+        assertTrue(result.contains("Move-to folder \"Processed\" does not exist yet; it is created on the first poll."), result);
+        assertFalse(result.contains("Error move-to folder"), result);
+        assertNull(folder("Processed"));
+        assertFalse(seen("New"));
+    }
+
+    @Test
+    void imapTestConnectionWithAMissingFolderFails() {
+        EmailReceiverProperties properties = imap();
+        properties.setFolder("Missing");
+
+        MessagingException e = assertThrows(MessagingException.class, () -> testConnection(properties));
+
+        assertTrue(e.getMessage().startsWith("Logged in to the IMAP server 127.0.0.1:"), e.getMessage());
+        assertTrue(e.getMessage().endsWith("but the folder \"Missing\" does not exist"), e.getMessage());
+    }
+
+    @Test
+    void testConnectionWithAWrongPasswordFails() {
+        for (EmailReceiverProperties properties : List.of(pop3(), imap())) {
+            properties.setPassword("wrong");
+
+            MessagingException e = assertThrows(MessagingException.class, () -> testConnection(properties));
+
+            assertTrue(e.getMessage().contains("but the login as " + USER + " failed"), e.getMessage());
+            assertFalse(e.getMessage().contains("wrong"), e.getMessage());
+        }
+    }
+
+    @Test
+    void testConnectionToAPortWithoutServerFails() throws Exception {
+        EmailReceiverProperties properties = pop3();
+        int closedPort;
+        try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+        properties.setPort(String.valueOf(closedPort));
+
+        MessagingException e = assertThrows(MessagingException.class, () -> EmailPoller.testConnection(properties));
+
+        assertTrue(e.getMessage().startsWith("Could not connect to the POP3 server 127.0.0.1:" + closedPort + " without SSL: "),
+                e.getMessage());
+        assertTrue(EmailPoller.reason(e).startsWith(e.getMessage()), EmailPoller.reason(e));
+    }
+
+    @Test
+    void testConnectionChecksHostAndPort() {
+        EmailReceiverProperties noHost = pop3();
+        noHost.setHost(" ");
+        assertEquals("Enter the host name of the mail server",
+                assertThrows(MessagingException.class, () -> EmailPoller.testConnection(noHost)).getMessage());
+
+        EmailReceiverProperties badPort = pop3();
+        badPort.setPort("99999");
+        assertEquals("Invalid port \"99999\"; enter a number from 1 to 65535",
+                assertThrows(MessagingException.class, () -> EmailPoller.testConnection(badPort)).getMessage());
+    }
+
+    @Test
+    void reasonFollowsTheCauses() {
+        Exception e = new MessagingException("Couldn't connect to host, port: mail.invalid, 993",
+                new java.net.UnknownHostException("mail.invalid"));
+
+        assertEquals("Couldn't connect to host, port: mail.invalid, 993: unknown host mail.invalid", EmailPoller.reason(e));
+    }
 }

@@ -10,6 +10,7 @@ The extension lives in [`connector/`](connector).
 
 - "Email Reader" in the Source connector type list of the **Swing client** and the **web administrator**.
 - Settings per channel: protocol (POP3 or IMAP), host, port, SSL, username, password, for IMAP the folder and *Only unread*, an *After Processing* section like the File Reader's (*After processing action* and *Error action*: none, delete or, for IMAP, mark as read or move to a folder), plus the engine's standard polling settings (interval, schedule, source queue, response, ...). The default polling interval is **60 seconds**.
+- A **Test Connection** button next to *Host*, like the File Reader's *Test Read*: the engine connects and logs in to the mail server with the settings as they are in the form (not yet saved), opens the folder that is read and shows how many mails are waiting, or why it failed (unknown host, connection refused, SSL, wrong login, missing IMAP folder). It changes nothing on the server.
 - Every mail is dispatched into the channel as one raw message:
 
 ```xml
@@ -94,6 +95,8 @@ Since 3.1.2 the plugin's jars are signed with the X Connections code-signing cer
 | Error action | what happens to a mail that could not be read or handed to the channel. *None*: it stays and is tried again on the next poll. *Move* (IMAP): to the *Error move-to folder*. *Delete*: removed from the server, so the mail is lost | None |
 | Error move-to folder | *IMAP, with Move.* Folder failed mail is moved to. Created when it does not exist; must not be the folder that is read | `Error` |
 | Polling | the engine's standard polling settings | every 60 s |
+
+**Test Connection** (next to *Host*) tries the settings before you deploy. The test runs on the engine, not on your computer, so it checks what the channel will see: DNS, firewall and certificates of the server. A success reads like *Connected to the IMAP server imap.provider.com:993 with SSL and logged in as intake. Folder "INBOX": 12 mails, 3 unread.* For IMAP with *Move* it also says when a move-to folder does not exist yet (the first poll creates it). Nothing is read, marked, moved, deleted or created. Values like `${variable}` are not replaced, the same as when the channel polls.
 
 ## Important behavior
 
