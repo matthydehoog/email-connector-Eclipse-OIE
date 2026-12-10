@@ -8,11 +8,14 @@ package com.mirth.connect.connectors.email.client;
 
 import javax.swing.ButtonGroup;
 import javax.swing.DefaultComboBoxModel;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 
 import net.miginfocom.swing.MigLayout;
 
+import com.mirth.connect.client.core.ClientException;
+import com.mirth.connect.client.ui.PlatformUI;
 import com.mirth.connect.client.ui.UIConstants;
 import com.mirth.connect.client.ui.components.MirthCheckBox;
 import com.mirth.connect.client.ui.components.MirthComboBox;
@@ -20,8 +23,11 @@ import com.mirth.connect.client.ui.components.MirthPasswordField;
 import com.mirth.connect.client.ui.components.MirthRadioButton;
 import com.mirth.connect.client.ui.components.MirthTextField;
 import com.mirth.connect.client.ui.panels.connectors.ConnectorSettingsPanel;
+import com.mirth.connect.client.ui.panels.connectors.ResponseHandler;
+import com.mirth.connect.connectors.email.shared.EmailConnectorServletInterface;
 import com.mirth.connect.connectors.email.shared.EmailReceiverProperties;
 import com.mirth.connect.donkey.model.channel.ConnectorProperties;
+import com.mirth.connect.util.ConnectionTestResponse;
 
 /** Swing settings panel of the "Email Reader" source connector (POP3 and IMAP). */
 public class EmailReader extends ConnectorSettingsPanel {
@@ -152,6 +158,33 @@ public class EmailReader extends ConnectorSettingsPanel {
         errorMoveToFolderField.setBackground(null);
     }
 
+    /**
+     * Like the File Reader's Test Read: the engine connects and logs in with the settings as they are in
+     * the panel (not yet saved) and opens the folder that is read; the answer is shown in a dialog.
+     */
+    private void testConnection() {
+        ResponseHandler handler = new ResponseHandler() {
+            @Override
+            public void handle(Object response) {
+                ConnectionTestResponse result = (ConnectionTestResponse) response;
+                if (result == null) {
+                    PlatformUI.MIRTH_FRAME.alertError(EmailReader.this, "Failed to invoke service.");
+                } else if (ConnectionTestResponse.Type.SUCCESS.equals(result.getType())) {
+                    PlatformUI.MIRTH_FRAME.alertInformation(EmailReader.this, result.getMessage());
+                } else {
+                    PlatformUI.MIRTH_FRAME.alertWarning(EmailReader.this, result.getMessage());
+                }
+            }
+        };
+
+        try {
+            getServlet(EmailConnectorServletInterface.class, "Testing connection...", "Failed to invoke service: ", handler)
+                    .testConnection(getChannelId(), getChannelName(), (EmailReceiverProperties) getFilledProperties());
+        } catch (ClientException e) {
+            // Not thrown: getServlet runs the call in a worker and reports errors itself.
+        }
+    }
+
     private static boolean isValidMoveToFolder(String moveToFolder, String folder) {
         String name = moveToFolder.trim();
         return !name.isEmpty() && !name.equalsIgnoreCase(folder);
@@ -279,6 +312,10 @@ public class EmailReader extends ConnectorSettingsPanel {
         hostField = new MirthTextField();
         hostField.setToolTipText("Host name of the mail server, e.g. pop.provider.com or imap.provider.com");
 
+        testConnectionButton = new JButton("Test Connection");
+        testConnectionButton.setToolTipText("Connect and log in to the mail server with these settings and open the folder that is read. Nothing on the server is changed.");
+        testConnectionButton.addActionListener(evt -> testConnection());
+
         portLabel = new JLabel("Port:");
         portField = new MirthTextField();
         portField.setToolTipText("POP3: 995 (SSL) or 110. IMAP: 993 (SSL) or 143.");
@@ -353,7 +390,8 @@ public class EmailReader extends ConnectorSettingsPanel {
         add(protocolLabel, "right");
         add(protocolComboBox, "w 75!, wrap");
         add(hostLabel, "right");
-        add(hostField, "w 200!, wrap");
+        add(hostField, "w 200!, split 2");
+        add(testConnectionButton, "gapleft 6, wrap");
         add(portLabel, "right");
         add(portField, "w 75!, wrap");
         add(sslLabel, "right");
@@ -382,6 +420,7 @@ public class EmailReader extends ConnectorSettingsPanel {
     private MirthComboBox<String> protocolComboBox;
     private JLabel hostLabel;
     private MirthTextField hostField;
+    private JButton testConnectionButton;
     private JLabel portLabel;
     private MirthTextField portField;
     private JLabel sslLabel;

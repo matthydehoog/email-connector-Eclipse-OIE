@@ -9,6 +9,7 @@ package com.mirth.connect.connectors.email.server;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.UnknownHostException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
@@ -19,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
 
+import jakarta.mail.AuthenticationFailedException;
 import jakarta.mail.BodyPart;
 import jakarta.mail.Flags;
 import jakarta.mail.Folder;
@@ -113,25 +115,14 @@ public class EmailPoller {
      */
     public void poll(MessageHandler handler) throws MessagingException {
         String label = label();
-        String protocol = (imap ? "imap" : "pop3") + (useSsl ? "s" : "");
+        String protocol = protocol();
         boolean move = EmailReceiverProperties.ACTION_MOVE.equals(afterProcessingAction);
         boolean errorMove = EmailReceiverProperties.ACTION_MOVE.equals(errorAction);
         // Every action but NONE changes the mailbox.
         boolean writable = !EmailReceiverProperties.ACTION_NONE.equals(afterProcessingAction)
                 || !EmailReceiverProperties.ACTION_NONE.equals(errorAction);
 
-        Properties mailProps = new Properties();
-        mailProps.setProperty("mail.store.protocol", protocol);
-        mailProps.setProperty("mail." + protocol + ".host", host);
-        mailProps.setProperty("mail." + protocol + ".port", String.valueOf(port));
-        mailProps.setProperty("mail." + protocol + ".connectiontimeout", "15000");
-        mailProps.setProperty("mail." + protocol + ".timeout", "15000");
-        if (imap) {
-            // Reading a mail must not mark it as read: only a successfully dispatched mail may be.
-            mailProps.setProperty("mail." + protocol + ".peek", "true");
-        }
-
-        Session session = Session.getInstance(mailProps);
+        Session session = Session.getInstance(mailProperties(protocol));
         Store store = null;
         Folder folder = null;
         // Set when a mail was flagged as deleted (deleted, or copied for a move), so closing the folder must expunge.
@@ -184,6 +175,139 @@ public class EmailPoller {
             closeQuietly(folder, expunge);
             closeQuietly(store);
         }
+    }
+
+    /**
+     * Test Connection with the settings of the panel: checks the host and port, then
+     * {@link #testConnection()}.
+     *
+     * @return a message for the user
+     * @throws MessagingException with a message for the user
+     */
+    public static String testConnection(EmailReceiverProperties properties) throws MessagingException {
+        String host = properties.getHost() == null ? "" : properties.getHost().trim();
+        if (host.isEmpty()) {
+            throw new MessagingException("Enter the host name of the mail server");
+        }
+        String portText = properties.getPort() == null ? "" : properties.getPort().trim();
+        int port;
+        try {
+            port = Integer.parseInt(portText);
+        } catch (NumberFormatException e) {
+            port = 0;
+        }
+        if (port < 1 || port > 65535) {
+            throw new MessagingException("Invalid port \"" + portText + "\"; enter a number from 1 to 65535");
+        }
+        return new EmailPoller(properties, port).testConnection();
+    }
+
+    /**
+     * For the Test Connection button: connects, logs in and opens the folder that is read (POP3: the
+     * INBOX), read-only, and says how many mails are waiting. Changes nothing on the server: the IMAP
+     * move-to folders are only looked up, not created.
+     *
+     * @return a message for the user
+     * @throws MessagingException with a message for the user when the host, the login or the folder fails
+     */
+    public String testConnection() throws MessagingException {
+        String label = label();
+        String protocol = protocol();
+        String server = host + ":" + port;
+        String folderToRead = imap ? folderName : "INBOX";
+
+        Session session = Session.getInstance(mailProperties(protocol));
+        Store store = null;
+        Folder folder = null;
+        try {
+            store = session.getStore(protocol);
+            try {
+                store.connect(host, port, username, password);
+            } catch (AuthenticationFailedException e) {
+                throw new MessagingException("Connected to the " + label + " server " + server + ", but the login as "
+                        + username + " failed: " + reason(e), e);
+            } catch (MessagingException e) {
+                throw new MessagingException("Could not connect to the " + label + " server " + server
+                        + (useSsl ? " with SSL" : " without SSL") + ": " + reason(e), e);
+            }
+
+            folder = store.getFolder(folderToRead);
+            if (imap && !folder.exists()) {
+                throw new MessagingException("Logged in to the IMAP server " + server + " as " + username
+                        + ", but the folder \"" + folderToRead + "\" does not exist");
+            }
+            folder.open(Folder.READ_ONLY);
+
+            StringBuilder result = new StringBuilder("Connected to the " + label + " server " + server
+                    + (useSsl ? " with SSL" : "") + " and logged in as " + username + ".");
+            int count = folder.getMessageCount();
+            if (imap) {
+                result.append(" Folder \"").append(folderToRead).append("\": ").append(mails(count))
+                        .append(", ").append(folder.getUnreadMessageCount()).append(" unread.");
+                if (EmailReceiverProperties.ACTION_MOVE.equals(afterProcessingAction)) {
+                    result.append(missingFolderNote(store, moveToFolderName, "Move-to folder"));
+                }
+                if (EmailReceiverProperties.ACTION_MOVE.equals(errorAction)) {
+                    result.append(missingFolderNote(store, errorMoveToFolderName, "Error move-to folder"));
+                }
+            } else {
+                result.append(" The mailbox has ").append(mails(count)).append(".");
+            }
+            return result.toString();
+        } finally {
+            closeQuietly(folder, false);
+            closeQuietly(store);
+        }
+    }
+
+    private static String mails(int count) {
+        return count + (count == 1 ? " mail" : " mails");
+    }
+
+    private static String missingFolderNote(Store store, String name, String setting) throws MessagingException {
+        if (name.isEmpty() || store.getFolder(name).exists()) {
+            return "";
+        }
+        return " " + setting + " \"" + name + "\" does not exist yet; it is created on the first poll.";
+    }
+
+    /** The message of an exception and of its causes, e.g. "Couldn't connect to host ...: imap.example.org". */
+    static String reason(Throwable t) {
+        StringBuilder reason = new StringBuilder();
+        for (Throwable cause = t; cause != null && reason.length() < 500; cause = cause.getCause()) {
+            String message = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage().trim();
+            if (cause instanceof UnknownHostException) {
+                // Its message is only the host name.
+                message = "unknown host " + message;
+            }
+            if (message.isEmpty() || reason.indexOf(message) >= 0) {
+                continue;
+            }
+            if (reason.length() > 0) {
+                reason.append(": ");
+            }
+            reason.append(message);
+        }
+        return reason.length() == 0 ? t.getClass().getSimpleName() : reason.toString();
+    }
+
+    private String protocol() {
+        return (imap ? "imap" : "pop3") + (useSsl ? "s" : "");
+    }
+
+    /** JavaMail settings for {@code protocol} (pop3, pop3s, imap or imaps), with 15 second timeouts. */
+    private Properties mailProperties(String protocol) {
+        Properties mailProps = new Properties();
+        mailProps.setProperty("mail.store.protocol", protocol);
+        mailProps.setProperty("mail." + protocol + ".host", host);
+        mailProps.setProperty("mail." + protocol + ".port", String.valueOf(port));
+        mailProps.setProperty("mail." + protocol + ".connectiontimeout", "15000");
+        mailProps.setProperty("mail." + protocol + ".timeout", "15000");
+        if (imap) {
+            // Reading a mail must not mark it as read: only a successfully dispatched mail may be.
+            mailProps.setProperty("mail." + protocol + ".peek", "true");
+        }
+        return mailProps;
     }
 
     /**

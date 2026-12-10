@@ -25,8 +25,8 @@ This guide is for people who build, change or release the Email Reader. For usin
 | Path | What it is |
 | --- | --- |
 | `connector/pom.xml` | The Maven project. Build from `connector/`. |
-| `connector/src/main/java/.../email/shared/` | `EmailReceiverProperties`: the settings, used by the server and both administrators. `emailreader-shared.jar`. |
-| `connector/src/main/java/.../email/server/` | `EmailReceiver` (the source connector) and `EmailPoller` (POP3/IMAP). `emailreader-server.jar`. |
+| `connector/src/main/java/.../email/shared/` | `EmailReceiverProperties`: the settings, used by the server and both administrators, and `EmailConnectorServletInterface`, the Test Connection service. `emailreader-shared.jar`. |
+| `connector/src/main/java/.../email/server/` | `EmailReceiver` (the source connector), `EmailPoller` (POP3/IMAP) and `EmailConnectorServlet` (Test Connection). `emailreader-server.jar`. |
 | `connector/src/main/java/.../email/client/` | `EmailReader`, the Swing settings panel. `emailreader-client.jar`. |
 | `connector/src/main/resources/source.xml` | The connector descriptor the engine reads. |
 | `connector/src/test/` | JUnit 5 tests. |
@@ -109,6 +109,7 @@ The folder name `email-reader` must equal the `path` attribute in `source.xml`: 
 | `serverClassName` | `...email.server.EmailReceiver` | The source connector. |
 | `clientClassName` | `...email.client.EmailReader` | The Swing settings panel. |
 | `library` | the three jars and the four `lib/` jars | What the engine puts on the classpath, per side. |
+| `apiProvider` | `SERVLET_INTERFACE` `...email.shared.EmailConnectorServletInterface`, `SERVER_CLASS` `...email.server.EmailConnectorServlet` | The Test Connection service in the engine's REST API (see [Test Connection](#test-connection)). |
 | `type` | `SOURCE` | A source connector only. |
 | `mirthVersion` | `4.6.0,4.7.0` | The engine versions it may load on. |
 
@@ -120,6 +121,7 @@ The classes:
 | `EmailReceiver` | A `PollConnector`. On each poll it creates an `EmailPoller`, dispatches every mail into the channel, and reports status and errors. |
 | `EmailPoller` | Connects, reads, converts and marks or deletes. It has **no dependency on the engine**, so it can be tested on its own. |
 | `EmailReader` | The Swing `ConnectorSettingsPanel`. |
+| `EmailConnectorServletInterface` / `EmailConnectorServlet` | The Test Connection service: `POST /api/connectors/emailreader/_testConnection`. |
 
 **The package and the names are the connector's identity.** The settings class must be in the `com.mirth.connect.connectors.*` family: the engine's XStream allow-list only accepts that family, and a class outside it makes the Swing client fail, and freeze, on any channel that uses the connector. A channel stores the connector name and the class names, so renaming any of them breaks existing channels. That is what happened when "POP3 Reader" became "Email Reader" in 3.0.0; users had to recreate their channels.
 
@@ -237,6 +239,18 @@ Both panels show the same settings and follow the same rules; there is no shared
 | Host, a port from 1 to 65535 and username required | `checkProperties()` | `validate()` |
 | Folder required for IMAP | not checked (an empty folder means `INBOX`) | `validate()` |
 | Polling every 60 seconds for a new channel | the properties' constructor | `defaults()` |
+| *Test Connection* next to *Host* | `testConnection()`, `getServlet(...)` | `testConnectionButton()`, the host field's `append` |
+
+### Test Connection
+
+Both panels have a *Test Connection* button, built like the File Reader's *Test Read*:
+
+- `EmailConnectorServletInterface` (shared jar, so the Swing client can build its REST proxy) declares `POST /connectors/emailreader/_testConnection` with the channel id and name as query parameters and the `EmailReceiverProperties` as the body. It returns the engine's `ConnectionTestResponse` (`SUCCESS` or `FAILURE` and a message). Permission: *Manage channels*, like the built-in connector tests. `source.xml` registers it with two `apiProvider` entries; the engine adds them to its REST API and the Swing client to its proxies.
+- `EmailConnectorServlet` (server jar) calls `EmailPoller.testConnection(properties)`, which checks host and port, connects and logs in with the same JavaMail settings as a poll, and opens the folder that is read **read-only**. It reports the number of mails (IMAP: also unread) and, for IMAP with *Move*, a move-to folder that does not exist yet. It never creates, marks, moves or deletes anything. Errors become a `FAILURE` whose message says what failed: the connection (host, port, SSL), the login or the IMAP folder, with the causes from `EmailPoller.reason()`. Never the password.
+- Swing: `EmailReader.testConnection()` uses `getServlet(EmailConnectorServletInterface.class, ...)` with the panel's current properties (`getFilledProperties()`), so the call runs in a worker, and shows the answer with the Administrator's information or warning dialog.
+- Web: `plugin.js` appends `connectorTestButton` from `@oie/web-ui` to the host field; it posts the form's properties and shows the answer as a toast. It reads `connectorTestButton` through the module namespace, so a web administrator without it still loads the panel, without the button.
+
+Compiling the servlet needs `javax.ws.rs-api`, `javax.servlet-api`, `swagger-annotations` and, for the Swing dialogs, `swingx-core`, all `provided`: the engine and the Administrator ship them.
 
 **The web panel** is registered with `platform.registerConnectorPanel("Email Reader", "SOURCE", …)`. Engine-hosted web plugins are loaded as a single module, so `plugin.js` may only import the bare `@oie/web-ui` specifier, and it reads React from `platform.React` at render time, not at load time. `defaults()` must produce the same JSON shape as the Java properties (`@class`, `@version`, `pollConnectorProperties`, `sourceConnectorProperties`, and the fields).
 
@@ -261,6 +275,7 @@ All tests are JUnit 5 and run with every `mvn package`, locally and in the build
 | `EmailPollerXmlTest` | `toXml` for plain, HTML-only, `multipart/alternative` (plain wins, HTML as fallback) and `multipart/mixed` mail (attachments skipped); charsets (ISO-8859-1, windows-1252, quoted-printable, base64, missing and unknown charset as UTF-8); escaping of the headers, `]]>` in the body and characters illegal in XML. Mails are parsed from text with `MimeMessage`. |
 | `EmailPollerSourceMapTest` | The source map: all variables for IMAP, the time zone of `sentDate`, and empty values for missing headers with POP3. |
 | `EmailPollerGreenMailTest` | `EmailPoller.poll` against an embedded mail server ([GreenMail](https://greenmail-mail-test.github.io/greenmail/)) on free ports. POP3: fetch, the same mails again with *None*, *Delete*, a refused dispatch that stays on the server, *Only unread*/*Mark as read* ignored, the error action *Delete*, *Move* ignored, a wrong password. IMAP: fetch without setting the read flag (peek), *Only unread*, *Mark as read*, a refused dispatch and a failing handler that leave the mail unread, *Delete* of dispatched mail only, another folder, a missing folder. *Move* with `MOVE` and with copy and delete, into a new and an existing folder, as read; the error action *Move* for refused mail, for a failing handler and together with *Move*; the error action *Delete*; a skipped mail that stays; an empty move-to folder and one equal to the read folder; an older channel with *Delete after fetch*. |
+| `EmailPollerGreenMailTest` (Test Connection) | `EmailPoller.testConnection` against GreenMail: POP3 and IMAP counts (IMAP unread), nothing changed on the server and a missing move-to folder reported but not created; a missing IMAP folder, a wrong password (POP3 and IMAP), a port without a server, an empty host and an invalid port; `reason()` following the causes. |
 | `EmailReceiverPropertiesTest` | The actions: defaults, channels saved before the actions existed (IMAP and POP3), POP3 only deleting, and the older settings kept in step. |
 
 `toXml`, `htmlToText`, `cleanText` and `sourceMap` are package-private and static so the tests can call them without a server. GreenMail brings its own mail implementation; it is excluded in `pom.xml`, so the tests run against the `angus-mail` the connector ships. SSL/TLS connections are not covered: test those by hand (below).

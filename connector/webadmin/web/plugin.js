@@ -11,11 +11,23 @@ import {
   defaultSourceProperties,
   defaultPollProperties
 } from "@oie/web-ui";
+// Read through the namespace so a web administrator without it still loads the panel (no button then).
+import * as webUi from "@oie/web-ui";
 
 const PROPERTIES_CLASS = "com.mirth.connect.connectors.email.shared.EmailReceiverProperties";
 const CONNECTOR_NAME = "Email Reader";
 
 const isImap = (p) => p.mailProtocol === "IMAP";
+
+// Test Connection, like the File Reader's Test Read: EmailConnectorServlet connects and logs in with the
+// settings as they are in the form and opens the folder that is read. The answer is shown as a toast.
+const TEST_CONNECTION_PATH = "/connectors/emailreader/_testConnection";
+function testConnectionButton(channel, properties) {
+  if (typeof webUi.connectorTestButton !== "function") {
+    return null;
+  }
+  return webUi.connectorTestButton({ label: "Test Connection", icon: "mail", path: TEST_CONNECTION_PATH, channel, properties });
+}
 const sameFolder = (a, b) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
 
 // 995/110 (POP3) and 993/143 (IMAP) follow the protocol and SSL choice; a custom port is left alone.
@@ -93,7 +105,7 @@ export function createEmailReader(platform) {
       };
     },
 
-    component({ properties, onChange }) {
+    component({ properties, channel, onChange }) {
       // platform.React is set by the shell at boot, so read it at render time.
       const React = platform.React;
       // Older channels get their action from Delete After Fetch and Mark as Read; POP3 can only delete.
@@ -117,7 +129,14 @@ export function createEmailReader(platform) {
               onSet: protocolChanged,
               tooltip: "POP3 downloads what is in the mailbox. IMAP can read one folder and keep track of read mails."
             },
-            { key: "host", label: "Host", type: "text", width: "220px", tooltip: "Host name of the mail server, e.g. pop.provider.com or imap.provider.com" },
+            {
+              key: "host",
+              label: "Host",
+              type: "text",
+              width: "220px",
+              tooltip: "Host name of the mail server, e.g. pop.provider.com or imap.provider.com",
+              append: () => testConnectionButton(channel, properties)
+            },
             { key: "port", label: "Port", type: "number", width: "90px", tooltip: "POP3: 995 (SSL) or 110. IMAP: 993 (SSL) or 143." },
             { key: "useSsl", label: "Use SSL", type: "radio", options: YES_NO, onSet: syncPort, tooltip: "POP3S / IMAPS (encrypted connection)" },
             { key: "username", label: "Username", type: "text", width: "220px" },
