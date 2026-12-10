@@ -284,6 +284,42 @@ class EmailPollerGreenMailTest {
     }
 
     @Test
+    void imapGivesTheReceivedDateAndTheHeadersWhenAskedFor() throws Exception {
+        deliver("First");
+        List<String> xmls = new ArrayList<>();
+        List<Map<String, Object>> maps = new ArrayList<>();
+        EmailReceiverProperties properties = imap();
+        properties.setIncludeHeaders(true);
+
+        new EmailPoller(properties, port(properties)).poll((xml, sourceMap) -> {
+            xmls.add(xml);
+            maps.add(sourceMap);
+            return DISPATCHED;
+        });
+
+        String xml = xmls.get(0);
+        // The IMAP internal date: when GreenMail stored the mail.
+        assertFalse(xml.contains("<receivedDateIso></receivedDateIso>"), xml);
+        assertFalse(((String) maps.get(0).get("receivedDate")).isEmpty());
+        assertTrue(xml.contains("<header name=\"Subject\">First</header>"), xml);
+        assertTrue(xml.indexOf("<messageId>&lt;") > 0, xml);
+    }
+
+    @Test
+    void headersAreLeftOutByDefault() throws Exception {
+        deliver("First");
+        List<String> xmls = new ArrayList<>();
+        EmailReceiverProperties properties = pop3();
+
+        new EmailPoller(properties, port(properties)).poll((xml, sourceMap) -> {
+            xmls.add(xml);
+            return DISPATCHED;
+        });
+
+        assertFalse(xmls.get(0).contains("<headers>"), xmls.get(0));
+    }
+
+    @Test
     void imapOnlyUnreadSkipsReadMails() throws Exception {
         deliver("Read");
         deliver("Unread");

@@ -39,6 +39,8 @@ class EmailReceiverPropertiesTest {
         assertEquals(ACTION_NONE, imap.getErrorAction());
         assertEquals("Processed", imap.getMoveToFolder());
         assertEquals("Error", imap.getErrorMoveToFolder());
+        // No headers element unless asked for; channels saved before the setting load false as well.
+        assertFalse(imap.isIncludeHeaders());
         // POP3 has no read flag.
         assertEquals(ACTION_NONE, new EmailReceiverProperties().getAfterProcessingAction());
     }

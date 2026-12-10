@@ -59,6 +59,7 @@ public class EmailReader extends ConnectorSettingsPanel {
         properties.setMoveToFolder(moveToFolderField.getText().trim());
         properties.setErrorAction(selectedErrorAction());
         properties.setErrorMoveToFolder(errorMoveToFolderField.getText().trim());
+        properties.setIncludeHeaders(includeHeadersYesRadio.isSelected());
 
         return properties;
     }
@@ -82,6 +83,11 @@ public class EmailReader extends ConnectorSettingsPanel {
             moveToFolderField.setText(props.getMoveToFolder());
             selectErrorAction(props.getErrorAction());
             errorMoveToFolderField.setText(props.getErrorMoveToFolder());
+            if (props.isIncludeHeaders()) {
+                includeHeadersYesRadio.setSelected(true);
+            } else {
+                includeHeadersNoRadio.setSelected(true);
+            }
         } finally {
             loading = false;
         }
@@ -362,6 +368,14 @@ public class EmailReader extends ConnectorSettingsPanel {
         errorMoveToFolderLabel = new JLabel("Error Move-to Folder:");
         errorMoveToFolderField = new MirthTextField();
         errorMoveToFolderField.setToolTipText("IMAP folder failed mail is moved to, e.g. Error. Created when it does not exist.");
+
+        includeHeadersLabel = new JLabel("Include All Headers:");
+        String includeHeadersToolTip = "Also put every header of the mail (Received, X- headers, ...) in a <headers> element of the message.";
+        includeHeadersYesRadio = radio("Yes", includeHeadersToolTip);
+        includeHeadersNoRadio = radio("No", includeHeadersToolTip);
+        includeHeadersNoRadio.setSelected(true);
+        ButtonGroup includeHeadersGroup = new ButtonGroup();
+        includeHeadersPanel = radioPanel(includeHeadersGroup, includeHeadersYesRadio, includeHeadersNoRadio);
     }
 
     private MirthRadioButton radio(String text, String toolTip) {
@@ -404,6 +418,8 @@ public class EmailReader extends ConnectorSettingsPanel {
         add(folderField, "w 200!, wrap");
         add(unreadLabel, "right");
         add(unreadCheckBox, "wrap");
+        add(includeHeadersLabel, "right");
+        add(includeHeadersPanel, "wrap");
         add(afterProcessingLabel, "right");
         add(afterProcessingPanel, "wrap");
         add(moveToFolderLabel, "right");
@@ -448,4 +464,8 @@ public class EmailReader extends ConnectorSettingsPanel {
     private MirthRadioButton errorDeleteRadio;
     private JLabel errorMoveToFolderLabel;
     private MirthTextField errorMoveToFolderField;
+    private JLabel includeHeadersLabel;
+    private JPanel includeHeadersPanel;
+    private MirthRadioButton includeHeadersYesRadio;
+    private MirthRadioButton includeHeadersNoRadio;
 }

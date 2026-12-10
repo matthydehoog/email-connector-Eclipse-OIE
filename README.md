@@ -18,10 +18,32 @@ The extension lives in [`connector/`](connector).
   <subject>Lab result 12345</subject>
   <from>lab@example.org</from>
   <to>intake@example.org</to>
+  <cc>archive@example.org</cc>
+  <replyTo>desk@lab.example.org</replyTo>
+  <messageId>&lt;abc123@lab.example.org&gt;</messageId>
   <sentDate>Thu Sep 17 08:12:00 CEST 2026</sentDate>
+  <sentDateIso>2026-09-17T08:12:00+02:00</sentDateIso>
+  <receivedDate>Thu Sep 17 08:12:05 CEST 2026</receivedDate>
+  <receivedDateIso>2026-09-17T08:12:05+02:00</receivedDateIso>
   <body><![CDATA[ ...plain text... ]]></body>
 </email>
 ```
+
+- Every element is always there; it is empty when the mail has no value (no *Cc*, no *Reply-To*, ...).
+- Addresses are the bare addresses, comma separated.
+- `sentDate` and `receivedDate` use Java's date format, as `sentDate` always did, so existing transformers keep working. `sentDateIso` and `receivedDateIso` are the same dates in ISO 8601 with the offset of the engine's time zone, easy to parse in a transformer: `java.time.OffsetDateTime.parse(msg['sentDateIso'].toString())`.
+- `receivedDate` is when the mail arrived: for IMAP the date the server stored it; POP3 has no such date, so there it comes from the newest `Received` header (empty when the mail has none).
+- With **Include All Headers** set to *Yes* the message also has every header of the mail, in order, for special cases such as `X-` headers from a sending system:
+
+  ```xml
+    <headers>
+      <header name="Received">from relay.example.org by mx.example.org; Thu, 17 Sep 2026 06:12:05 +0000</header>
+      <header name="X-Sender-System">LIS</header>
+      ...
+    </headers>
+  ```
+
+  In a transformer: `msg['headers']['header'].(@name == 'X-Sender-System').toString()`.
 
 The body is plain text only: in a `multipart/alternative` mail the `text/plain` part wins, HTML is converted to text only when there is no plain-text part, attachments and other non-text parts are skipped, illegal XML characters are removed. Set the channel's **inbound data type** to XML (or Raw) to parse it in a transformer.
 
@@ -34,8 +56,11 @@ The mail details are also put in the **source map** of every message, so filters
 | `subject` | subject (decoded) | `Lab result 12345` |
 | `from` | sender address(es), comma separated | `lab@lab.example.org` |
 | `to` | *To* address(es), comma separated | `intake@example.org` |
+| `cc` | *Cc* address(es), comma separated | `archive@example.org` |
+| `replyTo` | *Reply-To* address(es), comma separated | `desk@lab.example.org` |
 | `messageId` | the `Message-ID` header | `<abc123@lab.example.org>` |
 | `sentDate` | sent date in ISO 8601, in the server's time zone | `2026-09-17T08:12:00+02:00` |
+| `receivedDate` | received date in ISO 8601 (see above), in the server's time zone | `2026-09-17T08:12:05+02:00` |
 | `mailbox` | the mailbox that was polled (`username@host`) | `intake@imap.example.org` |
 | `folder` | *IMAP only.* the folder that was polled | `INBOX` |
 
@@ -45,7 +70,7 @@ A value the mail does not have (no subject, no date) is an empty string, so a fi
 return $('from').indexOf('@lab.example.org') > -1;
 ```
 
-The `<sentDate>` in the XML keeps its old format, so existing transformers keep working.
+The `<sentDate>` in the XML keeps its old format, so existing transformers keep working; use `<sentDateIso>` for the ISO 8601 date.
 
 ## Install
 
@@ -89,6 +114,7 @@ Since 3.1.2 the plugin's jars are signed with the X Connections code-signing cer
 | Username / Password | mailbox credentials (stored in the channel, like any connector password) | *(empty)* |
 | Folder | *IMAP only.* Folder to read | `INBOX` |
 | Only unread | *IMAP only.* Fetch only mails that are not marked as read | on |
+| Include All Headers | also put every header of the mail in a `<headers>` element of the message | No |
 | **After Processing** | | |
 | After processing action | what happens to a mail once it was handed to the channel. *None*: it stays as it is. *Mark as read* (IMAP): together with *Only unread* every mail is fetched once. *Move* (IMAP): to the *Move-to folder*, marked as read. *Delete*: removed from the server | IMAP: *Mark as read*; POP3: **None** |
 | Move-to folder | *IMAP, with Move.* Folder handled mail is moved to, e.g. `Processed` or `INBOX/Processed` (use the server's folder separator). Created when it does not exist; must not be the folder that is read | `Processed` |
