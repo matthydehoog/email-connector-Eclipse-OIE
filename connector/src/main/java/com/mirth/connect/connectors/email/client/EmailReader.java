@@ -48,6 +48,9 @@ public class EmailReader extends ConnectorSettingsPanel {
         properties.setUnreadOnly(unreadCheckBox.isSelected());
         properties.setMarkAsRead(markReadCheckBox.isSelected());
         properties.setDeleteAfterFetch(deleteCheckBox.isSelected());
+        properties.setMoveToFolder(moveCheckBox.isSelected());
+        properties.setProcessedFolder(processedFolderField.getText().trim());
+        properties.setErrorFolder(errorFolderField.getText().trim());
 
         return properties;
     }
@@ -69,6 +72,9 @@ public class EmailReader extends ConnectorSettingsPanel {
             unreadCheckBox.setSelected(props.isUnreadOnly());
             markReadCheckBox.setSelected(props.isMarkAsRead());
             deleteCheckBox.setSelected(props.isDeleteAfterFetch());
+            moveCheckBox.setSelected(props.isMoveToFolder());
+            processedFolderField.setText(props.getProcessedFolder());
+            errorFolderField.setText(props.getErrorFolder());
         } finally {
             loading = false;
         }
@@ -114,6 +120,24 @@ public class EmailReader extends ConnectorSettingsPanel {
             }
         }
 
+        // Moving mail to the folder that is being read would dispatch it again on every poll.
+        String folder = folderField.getText().trim();
+        String processed = processedFolderField.getText().trim();
+        if (props.isImap() && props.isMoveToFolder() && (processed.isEmpty() || processed.equalsIgnoreCase(folder))) {
+            valid = false;
+            if (highlight) {
+                processedFolderField.setBackground(UIConstants.INVALID_COLOR);
+            }
+        }
+
+        if (props.isImap() && !errorFolderField.getText().trim().isEmpty()
+                && errorFolderField.getText().trim().equalsIgnoreCase(folder)) {
+            valid = false;
+            if (highlight) {
+                errorFolderField.setBackground(UIConstants.INVALID_COLOR);
+            }
+        }
+
         return valid;
     }
 
@@ -123,6 +147,8 @@ public class EmailReader extends ConnectorSettingsPanel {
         portField.setBackground(null);
         usernameField.setBackground(null);
         folderField.setBackground(null);
+        processedFolderField.setBackground(null);
+        errorFolderField.setBackground(null);
     }
 
     private static boolean isValidPort(String value) {
@@ -138,16 +164,28 @@ public class EmailReader extends ConnectorSettingsPanel {
         return EmailReceiverProperties.MAIL_IMAP.equals(protocolComboBox.getSelectedItem());
     }
 
-    /** Shows the IMAP-only fields for IMAP. Marking as read is pointless when the mail is deleted anyway. */
+    /**
+     * Shows the IMAP-only fields for IMAP. Marking as read is pointless when the mail is deleted anyway.
+     * On IMAP, Move to folder replaces Delete after fetch.
+     */
     private void updateProtocolFields() {
         boolean imap = isImapSelected();
+        boolean move = imap && moveCheckBox.isSelected();
         folderLabel.setVisible(imap);
         folderField.setVisible(imap);
         unreadLabel.setVisible(imap);
         unreadCheckBox.setVisible(imap);
         markReadLabel.setVisible(imap);
         markReadCheckBox.setVisible(imap);
-        markReadCheckBox.setEnabled(!deleteCheckBox.isSelected());
+        markReadCheckBox.setEnabled(move || !deleteCheckBox.isSelected());
+        moveLabel.setVisible(imap);
+        moveCheckBox.setVisible(imap);
+        processedFolderLabel.setVisible(move);
+        processedFolderField.setVisible(move);
+        errorFolderLabel.setVisible(imap);
+        errorFolderField.setVisible(imap);
+        deleteLabel.setVisible(!move);
+        deleteCheckBox.setVisible(!move);
         revalidate();
         repaint();
     }
@@ -208,6 +246,20 @@ public class EmailReader extends ConnectorSettingsPanel {
         deleteCheckBox.setBackground(UIConstants.BACKGROUND_COLOR);
         deleteCheckBox.setToolTipText("POP3: with this off, every poll dispatches every mail in the mailbox again");
         deleteCheckBox.addActionListener(evt -> updateProtocolFields());
+
+        moveLabel = new JLabel("Move to folder:");
+        moveCheckBox = new MirthCheckBox("Move a mail to the processed folder once it was handed to the channel");
+        moveCheckBox.setBackground(UIConstants.BACKGROUND_COLOR);
+        moveCheckBox.setToolTipText("Keeps the folder that is read for what is still to be done. Replaces Delete after fetch.");
+        moveCheckBox.addActionListener(evt -> updateProtocolFields());
+
+        processedFolderLabel = new JLabel("Processed folder:");
+        processedFolderField = new MirthTextField();
+        processedFolderField.setToolTipText("IMAP folder handled mail is moved to, e.g. Processed or INBOX/Processed. Created when it does not exist.");
+
+        errorFolderLabel = new JLabel("Error folder:");
+        errorFolderField = new MirthTextField();
+        errorFolderField.setToolTipText("Optional. IMAP folder mail that could not be dispatched is moved to, e.g. Error. Empty: such mail stays where it is and is tried again.");
     }
 
     private void initLayout() {
@@ -232,8 +284,14 @@ public class EmailReader extends ConnectorSettingsPanel {
         add(unreadCheckBox, "wrap");
         add(markReadLabel, "right");
         add(markReadCheckBox, "wrap");
+        add(moveLabel, "right");
+        add(moveCheckBox, "wrap");
+        add(processedFolderLabel, "right");
+        add(processedFolderField, "w 200!, wrap");
         add(deleteLabel, "right");
         add(deleteCheckBox, "wrap");
+        add(errorFolderLabel, "right");
+        add(errorFolderField, "w 200!, wrap");
     }
 
     private boolean loading;
@@ -258,4 +316,10 @@ public class EmailReader extends ConnectorSettingsPanel {
     private MirthCheckBox markReadCheckBox;
     private JLabel deleteLabel;
     private MirthCheckBox deleteCheckBox;
+    private JLabel moveLabel;
+    private MirthCheckBox moveCheckBox;
+    private JLabel processedFolderLabel;
+    private MirthTextField processedFolderField;
+    private JLabel errorFolderLabel;
+    private MirthTextField errorFolderField;
 }

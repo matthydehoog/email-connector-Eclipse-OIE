@@ -16,6 +16,9 @@ const PROPERTIES_CLASS = "com.mirth.connect.connectors.email.shared.EmailReceive
 const CONNECTOR_NAME = "Email Reader";
 
 const isImap = (p) => p.mailProtocol === "IMAP";
+// On IMAP, Move to Folder replaces Delete After Fetch (EmailPoller does the same).
+const isMove = (p) => isImap(p) && asBool(p.moveToFolder);
+const sameFolder = (a, b) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
 
 // 995/110 (POP3) and 993/143 (IMAP) follow the protocol and SSL choice; a custom port is left alone.
 const DEFAULT_PORTS = { POP3: { true: "995", false: "110" }, IMAP: { true: "993", false: "143" } };
@@ -45,7 +48,10 @@ export function createEmailReader(platform) {
         deleteAfterFetch: false,
         folder: "INBOX",
         unreadOnly: true,
-        markAsRead: true
+        markAsRead: true,
+        moveToFolder: false,
+        processedFolder: "Processed",
+        errorFolder: ""
       };
     },
 
@@ -90,8 +96,25 @@ export function createEmailReader(platform) {
               label: "Mark as Read",
               type: "radio",
               options: YES_NO,
-              visible: (p) => isImap(p) && !asBool(p.deleteAfterFetch),
+              visible: (p) => isImap(p) && (isMove(p) || !asBool(p.deleteAfterFetch)),
               tooltip: "Mark a mail as read once it was handed to the channel. Together with Only Unread this makes sure every mail is fetched once."
+            },
+            {
+              key: "moveToFolder",
+              label: "Move to Folder",
+              type: "radio",
+              options: YES_NO,
+              refresh: true,
+              visible: isImap,
+              tooltip: "Move a mail to the processed folder once it was handed to the channel, so the folder that is read only shows what is still to be done. Replaces Delete After Fetch."
+            },
+            {
+              key: "processedFolder",
+              label: "Processed Folder",
+              type: "text",
+              width: "220px",
+              visible: isMove,
+              tooltip: "IMAP folder handled mail is moved to, e.g. Processed or INBOX/Processed. Created when it does not exist."
             },
             {
               key: "deleteAfterFetch",
@@ -99,7 +122,16 @@ export function createEmailReader(platform) {
               type: "radio",
               options: YES_NO,
               refresh: true,
+              visible: (p) => !isMove(p),
               tooltip: "Delete a mail from the server once it was handed to the channel. POP3: with No, every poll dispatches every mail in the mailbox again."
+            },
+            {
+              key: "errorFolder",
+              label: "Error Folder",
+              type: "text",
+              width: "220px",
+              visible: isImap,
+              tooltip: "Optional. IMAP folder mail that could not be dispatched is moved to, e.g. Error. Empty: such mail stays where it is and is tried again."
             }
           ]
         })
@@ -112,8 +144,16 @@ export function createEmailReader(platform) {
         { key: "host", label: "Host" },
         { key: "port", label: "Port" },
         { key: "username", label: "Username" },
-        { key: "folder", label: "Folder", when: isImap }
+        { key: "folder", label: "Folder", when: isImap },
+        { key: "processedFolder", label: "Processed Folder", when: isMove }
       ]);
+      // Moving mail to the folder that is being read would dispatch it again on every poll.
+      if (isMove(properties) && !errors.some((e) => e.key === "processedFolder") && sameFolder(properties.processedFolder, properties.folder)) {
+        errors.push({ key: "processedFolder", label: "Processed Folder (not the folder that is read)" });
+      }
+      if (isImap(properties) && String(properties.errorFolder ?? "").trim() !== "" && sameFolder(properties.errorFolder, properties.folder)) {
+        errors.push({ key: "errorFolder", label: "Error Folder (not the folder that is read)" });
+      }
       const port = Number(String(properties.port ?? "").trim());
       if (!errors.some((e) => e.key === "port") && !(Number.isInteger(port) && port >= 1 && port <= 65535)) {
         errors.push({ key: "port", label: "Port (1-65535)" });

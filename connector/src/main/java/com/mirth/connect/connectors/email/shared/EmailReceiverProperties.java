@@ -32,6 +32,7 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     public static final String MAIL_POP3 = "POP3";
     public static final String MAIL_IMAP = "IMAP";
     public static final String DEFAULT_FOLDER = "INBOX";
+    public static final String DEFAULT_PROCESSED_FOLDER = "Processed";
 
     private PollConnectorProperties pollConnectorProperties;
     private SourceConnectorProperties sourceConnectorProperties;
@@ -47,6 +48,9 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     private String folder;
     private boolean unreadOnly;
     private boolean markAsRead;
+    private boolean moveToFolder;
+    private String processedFolder;
+    private String errorFolder;
 
     public EmailReceiverProperties() {
         pollConnectorProperties = new PollConnectorProperties();
@@ -64,6 +68,9 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         folder = DEFAULT_FOLDER;
         unreadOnly = true;
         markAsRead = true;
+        moveToFolder = false;
+        processedFolder = DEFAULT_PROCESSED_FOLDER;
+        errorFolder = "";
     }
 
     /** The default port of a mail protocol, with or without SSL. */
@@ -114,6 +121,33 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
 
     public void setMarkAsRead(boolean markAsRead) {
         this.markAsRead = markAsRead;
+    }
+
+    /** IMAP only: move a handled mail to {@link #getProcessedFolder()} instead of leaving or deleting it. */
+    public boolean isMoveToFolder() {
+        return moveToFolder;
+    }
+
+    public void setMoveToFolder(boolean moveToFolder) {
+        this.moveToFolder = moveToFolder;
+    }
+
+    /** IMAP only: the folder handled mail is moved to with Move to folder; "Processed" when empty. */
+    public String getProcessedFolder() {
+        return processedFolder == null || processedFolder.trim().isEmpty() ? DEFAULT_PROCESSED_FOLDER : processedFolder;
+    }
+
+    public void setProcessedFolder(String processedFolder) {
+        this.processedFolder = processedFolder;
+    }
+
+    /** IMAP only: the folder mail that could not be dispatched is moved to; empty (the default) leaves it in place. */
+    public String getErrorFolder() {
+        return errorFolder == null ? "" : errorFolder;
+    }
+
+    public void setErrorFolder(String errorFolder) {
+        this.errorFolder = errorFolder;
     }
 
     @Override
@@ -201,7 +235,8 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
 
     @Override
     public int hashCode() {
-        return java.util.Objects.hash(mailProtocol, host, port, useSsl, username, deleteAfterFetch, folder, unreadOnly, markAsRead);
+        return java.util.Objects.hash(mailProtocol, host, port, useSsl, username, deleteAfterFetch, folder, unreadOnly, markAsRead, moveToFolder,
+                processedFolder, errorFolder);
     }
 
     // @formatter:off
@@ -234,6 +269,8 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         purgedProperties.put("mailProtocol", getMailProtocol());
         purgedProperties.put("unreadOnly", unreadOnly);
         purgedProperties.put("markAsRead", markAsRead);
+        purgedProperties.put("moveToFolder", moveToFolder);
+        purgedProperties.put("errorFolder", !getErrorFolder().trim().isEmpty());
         return purgedProperties;
     }
 }

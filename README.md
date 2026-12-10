@@ -9,7 +9,7 @@ The extension lives in [`connector/`](connector).
 ## What you get
 
 - "Email Reader" in the Source connector type list of the **Swing client** and the **web administrator**.
-- Settings per channel: protocol (POP3 or IMAP), host, port, SSL, username, password, *Delete after fetch* and, for IMAP, the folder plus *Only unread* and *Mark as read*, plus the engine's standard polling settings (interval, schedule, source queue, response, ...). The default polling interval is **60 seconds**.
+- Settings per channel: protocol (POP3 or IMAP), host, port, SSL, username, password, *Delete after fetch* and, for IMAP, the folder plus *Only unread*, *Mark as read*, *Move to folder* (with a *Processed folder*) and an optional *Error folder*, plus the engine's standard polling settings (interval, schedule, source queue, response, ...). The default polling interval is **60 seconds**.
 - Every mail is dispatched into the channel as one raw message:
 
 ```xml
@@ -89,15 +89,19 @@ Since 3.1.2 the plugin's jars are signed with the X Connections code-signing cer
 | Folder | *IMAP only.* Folder to read | `INBOX` |
 | Only unread | *IMAP only.* Fetch only mails that are not marked as read | on |
 | Mark as read | *IMAP only.* Mark a mail as read once it was handed to the channel. Not shown when *Delete after fetch* is on | on |
+| Move to folder | *IMAP only.* Move a mail to the *Processed folder* once it was handed to the channel, so the folder that is read only shows what is still to be done. Uses IMAP `MOVE` when the server supports it, otherwise copy and delete. Replaces *Delete after fetch* (not shown when on) | off |
+| Processed folder | *IMAP only, with Move to folder.* Folder handled mail is moved to, e.g. `Processed` or `INBOX/Processed` (use the server's folder separator). Created when it does not exist; must not be the folder that is read | `Processed` |
 | Delete after fetch | delete a mail from the server once it was handed to the channel | **off** |
+| Error folder | *IMAP only, optional.* Folder a mail is moved to when it could not be dispatched (or read), e.g. `Error`. Created when it does not exist. Empty: such a mail stays where it is and is tried again on the next poll | *(empty)* |
 | Polling | the engine's standard polling settings | every 60 s |
 
 ## Important behavior
 
 - **POP3 has no memory of processed mail.** With *Delete after fetch* off, every poll dispatches every mail in the mailbox again. Test with a small test mailbox and switch it on once the channel works.
 - **IMAP remembers what it has read.** With the defaults (*Only unread* and *Mark as read* on) every mail is fetched exactly once and stays in the mailbox as a read mail. A mail is only marked as read after the channel accepted it; a mail that could not be dispatched stays unread and is tried again on the next poll. Reading a mail does not mark it as read by itself.
-- If you turn *Only unread* off and neither mark nor delete, every poll dispatches every mail in the folder again.
-- **"Handled" means dispatched.** A mail is marked or deleted after it was accepted by the channel, not after the channel finished processing it. If dispatching fails the mail stays on the server and is tried again on the next poll.
+- If you turn *Only unread* off and neither mark, move nor delete, every poll dispatches every mail in the folder again.
+- **IMAP folders as a work queue.** With *Move to folder* on, handled mail goes to the processed folder (read, when *Mark as read* is on) and, with an *Error folder*, mail that could not be dispatched goes there instead of being tried again on every poll. When a processed or error folder cannot be created, the poll fails with a clear error and no mail is touched.
+- **"Handled" means dispatched.** A mail is marked, moved or deleted after it was accepted by the channel, not after the channel finished processing it. If dispatching fails the mail stays on the server and is tried again on the next poll.
 - One mailbox (and for IMAP one folder) per channel.
 - IMAP uses a plain connection or IMAPS. STARTTLS and OAuth2 logins are not supported.
 
