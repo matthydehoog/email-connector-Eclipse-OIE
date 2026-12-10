@@ -61,6 +61,8 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     private String moveToFolder;
     private String errorAction;
     private String errorMoveToFolder;
+    // Message content (false in channels saved before 3.2: no headers element, as before)
+    private boolean includeHeaders;
 
     public EmailReceiverProperties() {
         pollConnectorProperties = new PollConnectorProperties();
@@ -82,6 +84,7 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         moveToFolder = DEFAULT_MOVE_TO_FOLDER;
         errorAction = ACTION_NONE;
         errorMoveToFolder = DEFAULT_ERROR_MOVE_TO_FOLDER;
+        includeHeaders = false;
     }
 
     /** The default port of a mail protocol, with or without SSL. */
@@ -193,6 +196,15 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         this.errorMoveToFolder = errorMoveToFolder;
     }
 
+    /** Also put every header of the mail in a {@code <headers>} element of the message XML. */
+    public boolean isIncludeHeaders() {
+        return includeHeaders;
+    }
+
+    public void setIncludeHeaders(boolean includeHeaders) {
+        this.includeHeaders = includeHeaders;
+    }
+
     /** An action this protocol supports: POP3 can only delete; unknown values are NONE. */
     private String forProtocol(String action, boolean afterProcessing) {
         if (ACTION_DELETE.equals(action)) {
@@ -290,7 +302,7 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     @Override
     public int hashCode() {
         return java.util.Objects.hash(mailProtocol, host, port, useSsl, username, deleteAfterFetch, folder, unreadOnly, markAsRead,
-                afterProcessingAction, moveToFolder, errorAction, errorMoveToFolder);
+                afterProcessingAction, moveToFolder, errorAction, errorMoveToFolder, includeHeaders);
     }
 
     // @formatter:off
@@ -325,6 +337,7 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         purgedProperties.put("markAsRead", markAsRead);
         purgedProperties.put("afterProcessingAction", getAfterProcessingAction());
         purgedProperties.put("errorAction", getErrorAction());
+        purgedProperties.put("includeHeaders", includeHeaders);
         return purgedProperties;
     }
 }

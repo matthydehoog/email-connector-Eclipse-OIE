@@ -101,7 +101,8 @@ export function createEmailReader(platform) {
         afterProcessingAction: "MARK_AS_READ",
         moveToFolder: "Processed",
         errorAction: "NONE",
-        errorMoveToFolder: "Error"
+        errorMoveToFolder: "Error",
+        includeHeaders: false
       };
     },
 
@@ -110,6 +111,10 @@ export function createEmailReader(platform) {
       const React = platform.React;
       // Older channels get their action from Delete After Fetch and Mark as Read; POP3 can only delete.
       normalizeActions(properties);
+      // Missing in channels saved before 3.2.
+      if (properties.includeHeaders == null) {
+        properties.includeHeaders = false;
+      }
       return React.createElement(
         "div",
         null,
@@ -149,6 +154,13 @@ export function createEmailReader(platform) {
               options: YES_NO,
               visible: isImap,
               tooltip: "Fetch only mails that are not marked as read. With No, every poll dispatches every mail in the folder again (unless they are deleted)."
+            },
+            {
+              key: "includeHeaders",
+              label: "Include All Headers",
+              type: "radio",
+              options: YES_NO,
+              tooltip: "Also put every header of the mail (Received, X- headers, ...) in a <headers> element of the message."
             },
             { section: "After Processing" },
             {

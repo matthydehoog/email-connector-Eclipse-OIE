@@ -50,7 +50,10 @@ class EmailPollerSourceMapTest {
         assertEquals("2026-09-17T08:12:00+02:00", map.get("sentDate"));
         assertEquals("intake@imap.example.org", map.get("mailbox"));
         assertEquals("INBOX/Lab", map.get("folder"));
-        assertEquals(List.of("subject", "from", "to", "messageId", "sentDate", "mailbox", "folder"),
+        assertEquals("", map.get("cc"));
+        assertEquals("", map.get("replyTo"));
+        assertEquals("", map.get("receivedDate"));
+        assertEquals(List.of("subject", "from", "to", "cc", "replyTo", "messageId", "sentDate", "receivedDate", "mailbox", "folder"),
                 List.copyOf(map.keySet()));
     }
 
@@ -74,6 +77,20 @@ class EmailPollerSourceMapTest {
         assertEquals("", map.get("to"));
         assertEquals("", map.get("messageId"));
         assertEquals("", map.get("sentDate"));
+        assertEquals("", map.get("cc"));
+        assertEquals("", map.get("replyTo"));
+        assertEquals("", map.get("receivedDate"));
         assertEquals("user@pop.example.org", map.get("mailbox"));
+    }
+
+    @Test
+    void ccReplyToAndReceivedDate() throws Exception {
+        MimeMessage message = parse("Received: by mx.example.org; Thu, 17 Sep 2026 06:15:30 +0000\n"
+                + "Cc: copy@example.org\nReply-To: Desk <desk@example.org>\nSubject: x\n\nbody\n");
+
+        Map<String, Object> map = EmailPoller.sourceMap(message, "a@b", null, AMSTERDAM);
+        assertEquals("copy@example.org", map.get("cc"));
+        assertEquals("desk@example.org", map.get("replyTo"));
+        assertEquals("2026-09-17T08:15:30+02:00", map.get("receivedDate"));
     }
 }

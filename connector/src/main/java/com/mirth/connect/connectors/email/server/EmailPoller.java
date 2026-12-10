@@ -9,13 +9,16 @@ package com.mirth.connect.connectors.email.server;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UnsupportedEncodingException;
 import java.net.UnknownHostException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Date;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
@@ -24,6 +27,7 @@ import jakarta.mail.AuthenticationFailedException;
 import jakarta.mail.BodyPart;
 import jakarta.mail.Flags;
 import jakarta.mail.Folder;
+import jakarta.mail.Header;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Multipart;
@@ -32,6 +36,7 @@ import jakarta.mail.Session;
 import jakarta.mail.Store;
 import jakarta.mail.internet.ContentType;
 import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MailDateFormat;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
 import jakarta.mail.internet.MimePart;
@@ -69,6 +74,7 @@ public class EmailPoller {
     private final String moveToFolderName;
     private final String errorAction;
     private final String errorMoveToFolderName;
+    private final boolean includeHeaders;
     /** For the tests: copy and delete even when the server supports MOVE. */
     boolean useMoveCommand = true;
 
@@ -86,6 +92,7 @@ public class EmailPoller {
         this.moveToFolderName = properties.getMoveToFolder().trim();
         this.errorAction = properties.getErrorAction();
         this.errorMoveToFolderName = properties.getErrorMoveToFolder().trim();
+        this.includeHeaders = properties.isIncludeHeaders();
     }
 
     /** What became of one mail handed to the {@link MessageHandler}. */
@@ -148,9 +155,9 @@ public class EmailPoller {
             for (Message message : messages) {
                 Result result;
                 try {
-                    String xml = toXml(message);
-                    result = handler.handle(xml,
-                            sourceMap(message, username + "@" + host, imap ? folderName : null, ZoneId.systemDefault()));
+                    ZoneId zone = ZoneId.systemDefault();
+                    String xml = toXml(message, zone, includeHeaders);
+                    result = handler.handle(xml, sourceMap(message, username + "@" + host, imap ? folderName : null, zone));
                 } catch (Exception e) {
                     logger.error("Failed to process one {} message", label, e);
                     result = Result.FAILED;
@@ -381,29 +388,76 @@ public class EmailPoller {
         return true;
     }
 
+    /** {@link #toXml(Message, ZoneId, boolean)} in the server's time zone, without the headers. */
+    static String toXml(Message message) throws MessagingException, IOException {
+        return toXml(message, ZoneId.systemDefault(), false);
+    }
+
     /**
      * Serializes a JavaMail Message into a small, self-contained XML
      * document. This is deliberately simple - keep transformation logic
      * (parsing this XML, extracting attachments, etc.) in the channel's
      * source transformer where it belongs, not in the plugin. Package-private for the tests.
+     *
+     * <p>{@code sentDate} keeps Java's {@link Date#toString()} format of the first versions, so existing
+     * transformers keep working (empty, not "null", when the mail has no Date header); {@code receivedDate} uses the same format. {@code sentDateIso} and
+     * {@code receivedDateIso} are ISO 8601 in {@code zone}. A value the mail does not have is an empty element.
+     *
+     * @param includeHeaders also add a {@code headers} element with every header of the mail, in order
      */
-    static String toXml(Message message) throws MessagingException, IOException {
+    static String toXml(Message message, ZoneId zone, boolean includeHeaders) throws MessagingException, IOException {
+        Date sent = message.getSentDate();
+        Date received = receivedDate(message);
         StringBuilder xml = new StringBuilder();
         xml.append("<email>\n");
         xml.append("  <subject>").append(escape(message.getSubject())).append("</subject>\n");
         xml.append("  <from>").append(escape(addressesToString(message.getFrom()))).append("</from>\n");
         xml.append("  <to>").append(escape(addressesToString(message.getRecipients(Message.RecipientType.TO)))).append("</to>\n");
-        xml.append("  <sentDate>").append(message.getSentDate()).append("</sentDate>\n");
+        xml.append("  <cc>").append(escape(addressesToString(message.getRecipients(Message.RecipientType.CC)))).append("</cc>\n");
+        xml.append("  <replyTo>").append(escape(replyTo(message))).append("</replyTo>\n");
+        xml.append("  <messageId>").append(escape(messageId(message))).append("</messageId>\n");
+        xml.append("  <sentDate>").append(sent == null ? "" : sent.toString()).append("</sentDate>\n");
+        xml.append("  <sentDateIso>").append(iso(sent, zone)).append("</sentDateIso>\n");
+        xml.append("  <receivedDate>").append(received == null ? "" : received.toString()).append("</receivedDate>\n");
+        xml.append("  <receivedDateIso>").append(iso(received, zone)).append("</receivedDateIso>\n");
+        if (includeHeaders) {
+            appendHeaders(xml, message);
+        }
         String body = cleanText(extractText(message)).replace("]]>", "]]]]><![CDATA[>");
         xml.append("  <body><![CDATA[").append(body).append("]]></body>\n");
         xml.append("</email>\n");
         return xml.toString();
     }
 
+    /** {@code <headers><header name="...">value</header>...</headers>}: every header, unfolded and decoded. */
+    private static void appendHeaders(StringBuilder xml, Message message) throws MessagingException {
+        xml.append("  <headers>\n");
+        Enumeration<Header> headers = message.getAllHeaders();
+        while (headers.hasMoreElements()) {
+            Header header = headers.nextElement();
+            xml.append("    <header name=\"").append(escape(header.getName()).replace("\"", "&quot;")).append("\">")
+                    .append(escape(decodeHeader(header.getValue()))).append("</header>\n");
+        }
+        xml.append("  </headers>\n");
+    }
+
+    /** A header value on one line, with encoded words (=?UTF-8?Q?...?=) decoded. */
+    private static String decodeHeader(String value) {
+        if (value == null) {
+            return "";
+        }
+        String unfolded = MimeUtility.unfold(value).trim();
+        try {
+            return MimeUtility.decodeText(unfolded);
+        } catch (UnsupportedEncodingException | RuntimeException e) {
+            return unfolded;
+        }
+    }
+
     /**
      * The mail details for the channel's source map, so filters and destinations can use
-     * them without parsing the XML: subject, from, to, messageId, sentDate (ISO 8601),
-     * mailbox (user@host) and, for IMAP, folder. A missing value is an empty string.
+     * them without parsing the XML: subject, from, to, cc, replyTo, messageId, sentDate and
+     * receivedDate (ISO 8601), mailbox (user@host) and, for IMAP, folder. A missing value is an empty string.
      */
     static Map<String, Object> sourceMap(Message message, String mailbox, String folder, ZoneId zone)
             throws MessagingException {
@@ -411,15 +465,66 @@ public class EmailPoller {
         map.put("subject", removeInvalidXmlChars(nullToEmpty(message.getSubject())));
         map.put("from", addressesToString(message.getFrom()));
         map.put("to", addressesToString(message.getRecipients(Message.RecipientType.TO)));
+        map.put("cc", addressesToString(message.getRecipients(Message.RecipientType.CC)));
+        map.put("replyTo", replyTo(message));
         map.put("messageId", messageId(message));
-        Date sent = message.getSentDate();
-        map.put("sentDate", sent == null ? ""
-                : OffsetDateTime.ofInstant(sent.toInstant(), zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+        map.put("sentDate", iso(message.getSentDate(), zone));
+        map.put("receivedDate", iso(receivedDate(message), zone));
         map.put("mailbox", mailbox);
         if (folder != null) {
             map.put("folder", folder);
         }
         return map;
+    }
+
+    /** ISO 8601 with the offset of {@code zone}, e.g. 2026-09-17T08:12:00+02:00; empty for null. */
+    private static String iso(Date date, ZoneId zone) {
+        return date == null ? ""
+                : OffsetDateTime.ofInstant(date.toInstant(), zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+    }
+
+    /**
+     * When the mail arrived: for IMAP the server's internal date. POP3 has none, so then the date of the
+     * newest (top) Received header that has a readable date. Null when neither is there.
+     */
+    static Date receivedDate(Message message) throws MessagingException {
+        Date received = message.getReceivedDate();
+        if (received != null) {
+            return received;
+        }
+        String[] headers = message.getHeader("Received");
+        if (headers == null) {
+            return null;
+        }
+        for (String header : headers) {
+            int semicolon = header == null ? -1 : header.lastIndexOf(';');
+            if (semicolon < 0) {
+                continue;
+            }
+            try {
+                Date date = new MailDateFormat().parse(MimeUtility.unfold(header.substring(semicolon + 1)).trim());
+                if (date != null) {
+                    return date;
+                }
+            } catch (ParseException | RuntimeException e) {
+                // Try the next Received header.
+            }
+        }
+        return null;
+    }
+
+    /** The Reply-To address(es); empty when the mail has no Reply-To header (getReplyTo() would give From). */
+    private static String replyTo(Message message) throws MessagingException {
+        String[] header = message.getHeader("Reply-To");
+        if (header == null || header.length == 0) {
+            return "";
+        }
+        try {
+            return addressesToString(message.getReplyTo());
+        } catch (MessagingException e) {
+            // An address that cannot be parsed: the header as it is.
+            return decodeHeader(header[0]);
+        }
     }
 
     private static String messageId(Message message) throws MessagingException {

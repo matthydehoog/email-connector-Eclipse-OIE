@@ -176,13 +176,23 @@ Details that matter:
   <subject>…</subject>
   <from>…</from>
   <to>…</to>
+  <cc>…</cc>
+  <replyTo>…</replyTo>
+  <messageId>&lt;…&gt;</messageId>
   <sentDate>Thu Sep 17 08:12:00 CEST 2026</sentDate>
+  <sentDateIso>2026-09-17T08:12:00+02:00</sentDateIso>
+  <receivedDate>Thu Sep 17 08:12:05 CEST 2026</receivedDate>
+  <receivedDateIso>2026-09-17T08:12:05+02:00</receivedDateIso>
+  <headers>…</headers>   <!-- only with Include All Headers -->
   <body><![CDATA[…]]></body>
 </email>
 ```
 
-- **Addresses** are the bare addresses (`InternetAddress.getAddress()`), comma separated.
-- **`sentDate`** in the XML is `Date.toString()`. This format is kept for existing transformers; the source map has ISO 8601.
+- **Addresses** (`from`, `to`, `cc`, `replyTo`) are the bare addresses (`InternetAddress.getAddress()`), comma separated. `replyTo` is empty without a `Reply-To` header (`getReplyTo()` alone would return *From*).
+- **Every element is always there**, empty when the mail has no value, except `headers`, which is only written with *Include All Headers*.
+- **`sentDate`** in the XML is `Date.toString()`. This format is kept for existing transformers; `receivedDate` uses the same format. `sentDateIso` and `receivedDateIso` are ISO 8601 with the offset of the server's time zone (`Z` for UTC), like the source map.
+- **The received date** (`receivedDate()`) is the IMAP internal date. POP3 has none, so then the date of the newest (top) `Received` header that can be parsed; empty when there is none.
+- **`headers`** has one `<header name="…">value</header>` per header, in the mail's order, unfolded and with encoded words (`=?UTF-8?Q?…?=`) decoded.
 - **The body** is plain text (`extractText`):
   - `multipart/alternative`: the `text/plain` part wins; another part (HTML, converted) only when there is no plain text.
   - Other `multipart/*`: the text of all non-attachment parts, joined with a line break.
@@ -193,7 +203,7 @@ Details that matter:
 - **CDATA safety:** `]]>` in the body is split over two CDATA sections.
 - **Subject, from and to** are escaped for XML and cleaned of illegal characters.
 
-**The source map** (`sourceMap`, package-private for the tests) has `subject`, `from`, `to`, `messageId`, `sentDate` (ISO 8601 in the server's time zone), `mailbox` (`username@host`) and, for IMAP, `folder`. A missing value is an empty string, so channel scripts need no null checks. When you add a variable, add it to the README's table as well.
+**The source map** (`sourceMap`, package-private for the tests) has `subject`, `from`, `to`, `cc`, `replyTo`, `messageId`, `sentDate` and `receivedDate` (ISO 8601 in the server's time zone), `mailbox` (`username@host`) and, for IMAP, `folder`. A missing value is an empty string, so channel scripts need no null checks. When you add a variable, add it to the README's table as well.
 
 ## The mail libraries
 
@@ -210,6 +220,7 @@ Channels are stored with XStream, which **does not run constructors**. A field a
 
 - `getMailProtocol()` returns POP3 unless the field says IMAP, so channels saved before IMAP existed (2.0.0) stay POP3.
 - `getFolder()` returns `INBOX` when empty.
+- `includeHeaders` is a primitive that is `false` in channels saved before it existed, which is also the default: no `<headers>` element, as before.
 - `unreadOnly` and `markAsRead` are primitives that are `false` in such old channels. That is harmless, because those channels are POP3, where both are ignored.
 - `afterProcessingAction` and `errorAction` are `null` in channels saved before the actions existed. `getAfterProcessingAction()` then derives the action from the older `deleteAfterFetch` (*Delete*) and `markAsRead` (*Mark as read*, IMAP), otherwise *None*; `getErrorAction()` returns *None*. `setAfterProcessingAction()` keeps `deleteAfterFetch` and `markAsRead` in step, so a channel still works after a downgrade. The web panel does the same in `normalizeActions()`. `getMoveToFolder()` and `getErrorMoveToFolder()` return `Processed` and `Error` for `null`; `getMoveToFolder()` also for `true`/`false`, which a pre-release build of 3.2 stored when *Move to folder* was a Yes/No setting.
 
@@ -237,6 +248,7 @@ Both panels show the same settings and follow the same rules; there is no shared
 | A move-to folder is required for *Move* and must not be the folder that is read | `checkProperties()` | `validate()` |
 | A default port (110, 143, 993, 995) follows protocol and SSL; a custom port stays | `protocolOrSslChanged()` | `syncPort()` |
 | Host, a port from 1 to 65535 and username required | `checkProperties()` | `validate()` |
+| *Include All Headers* as Yes/No radio buttons, default *No* | `includeHeadersYesRadio`/`NoRadio` | `includeHeaders`, `YES_NO` |
 | Folder required for IMAP | not checked (an empty folder means `INBOX`) | `validate()` |
 | Polling every 60 seconds for a new channel | the properties' constructor | `defaults()` |
 | *Test Connection* next to *Host* | `testConnection()`, `getServlet(...)` | `testConnectionButton()`, the host field's `append` |
@@ -272,8 +284,8 @@ All tests are JUnit 5 and run with every `mvn package`, locally and in the build
 | Test | Covers |
 | --- | --- |
 | `EmailPollerTextTest` | `htmlToText` (script, style, head and comments dropped, line breaks for blocks and list items, table cells, entities) and `cleanText` (line endings, non-breaking spaces, characters illegal in XML, trailing spaces, blank lines). |
-| `EmailPollerXmlTest` | `toXml` for plain, HTML-only, `multipart/alternative` (plain wins, HTML as fallback) and `multipart/mixed` mail (attachments skipped); charsets (ISO-8859-1, windows-1252, quoted-printable, base64, missing and unknown charset as UTF-8); escaping of the headers, `]]>` in the body and characters illegal in XML. Mails are parsed from text with `MimeMessage`. |
-| `EmailPollerSourceMapTest` | The source map: all variables for IMAP, the time zone of `sentDate`, and empty values for missing headers with POP3. |
+| `EmailPollerXmlTest` | `toXml` for plain, HTML-only, `multipart/alternative` (plain wins, HTML as fallback) and `multipart/mixed` mail (attachments skipped); the new elements (`cc`, `replyTo`, `messageId`, ISO dates, the received date from the `Received` header or the IMAP internal date, empty when missing) and the optional `headers` element; charsets (ISO-8859-1, windows-1252, quoted-printable, base64, missing and unknown charset as UTF-8); escaping of the headers, `]]>` in the body and characters illegal in XML. Mails are parsed from text with `MimeMessage`. |
+| `EmailPollerSourceMapTest` | The source map: all variables for IMAP, the time zone of `sentDate`, `cc`, `replyTo` and `receivedDate`, and empty values for missing headers with POP3. |
 | `EmailPollerGreenMailTest` | `EmailPoller.poll` against an embedded mail server ([GreenMail](https://greenmail-mail-test.github.io/greenmail/)) on free ports. POP3: fetch, the same mails again with *None*, *Delete*, a refused dispatch that stays on the server, *Only unread*/*Mark as read* ignored, the error action *Delete*, *Move* ignored, a wrong password. IMAP: fetch without setting the read flag (peek), *Only unread*, *Mark as read*, a refused dispatch and a failing handler that leave the mail unread, *Delete* of dispatched mail only, another folder, a missing folder. *Move* with `MOVE` and with copy and delete, into a new and an existing folder, as read; the error action *Move* for refused mail, for a failing handler and together with *Move*; the error action *Delete*; a skipped mail that stays; an empty move-to folder and one equal to the read folder; an older channel with *Delete after fetch*. |
 | `EmailPollerGreenMailTest` (Test Connection) | `EmailPoller.testConnection` against GreenMail: POP3 and IMAP counts (IMAP unread), nothing changed on the server and a missing move-to folder reported but not created; a missing IMAP folder, a wrong password (POP3 and IMAP), a port without a server, an empty host and an invalid port; `reason()` following the causes. |
 | `EmailReceiverPropertiesTest` | The actions: defaults, channels saved before the actions existed (IMAP and POP3), POP3 only deleting, and the older settings kept in step. |
