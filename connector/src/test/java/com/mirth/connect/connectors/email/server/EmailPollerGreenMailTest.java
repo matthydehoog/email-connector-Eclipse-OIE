@@ -43,11 +43,15 @@ import com.icegreen.greenmail.user.GreenMailUser;
 import com.icegreen.greenmail.util.ServerSetup;
 import com.icegreen.greenmail.util.ServerSetupTest;
 import com.mirth.connect.connectors.email.shared.EmailReceiverProperties;
+import static com.mirth.connect.connectors.email.shared.EmailReceiverProperties.ACTION_DELETE;
+import static com.mirth.connect.connectors.email.shared.EmailReceiverProperties.ACTION_MARK_AS_READ;
+import static com.mirth.connect.connectors.email.shared.EmailReceiverProperties.ACTION_MOVE;
+import static com.mirth.connect.connectors.email.shared.EmailReceiverProperties.ACTION_NONE;
 
 /**
  * {@link EmailPoller#poll} against an embedded POP3/IMAP server (GreenMail): fetching, Only unread,
- * Mark as read, Delete after fetch, Move to folder, the error folder, and a failed dispatch that leaves the
- * mail on the server.
+ * the after processing actions (none, mark as read, move, delete), the error actions, and a failed
+ * dispatch that leaves the mail on the server.
  * Every test gets a fresh server on free ports.
  */
 class EmailPollerGreenMailTest {
@@ -91,9 +95,9 @@ class EmailPollerGreenMailTest {
         properties.setUseSsl(false);
         properties.setUsername(USER);
         properties.setPassword(PASSWORD);
-        properties.setDeleteAfterFetch(false);
         properties.setUnreadOnly(false);
-        properties.setMarkAsRead(false);
+        properties.setAfterProcessingAction(ACTION_NONE);
+        properties.setErrorAction(ACTION_NONE);
         return properties;
     }
 
@@ -216,7 +220,7 @@ class EmailPollerGreenMailTest {
         deliver("First");
         deliver("Second");
         EmailReceiverProperties properties = pop3();
-        properties.setDeleteAfterFetch(true);
+        properties.setAfterProcessingAction(ACTION_DELETE);
 
         assertEquals(List.of("First", "Second"), poll(properties));
         assertEquals(0, stored().size());
@@ -228,7 +232,7 @@ class EmailPollerGreenMailTest {
         deliver("Accepted");
         deliver("Refused");
         EmailReceiverProperties properties = pop3();
-        properties.setDeleteAfterFetch(true);
+        properties.setAfterProcessingAction(ACTION_DELETE);
 
         assertEquals(List.of("Accepted", "Refused"), poll(properties, "Accepted"::equals));
         assertEquals(List.of("Refused"), poll(properties, subject -> false));
@@ -241,8 +245,9 @@ class EmailPollerGreenMailTest {
         markSeen("First");
         EmailReceiverProperties properties = pop3();
         properties.setUnreadOnly(true);
-        properties.setMarkAsRead(true);
+        properties.setAfterProcessingAction(ACTION_MARK_AS_READ);
 
+        assertEquals(ACTION_NONE, properties.getAfterProcessingAction(), "POP3 has no read flag");
         assertEquals(List.of("First"), poll(properties));
         assertEquals(List.of("First"), poll(properties));
     }
@@ -297,7 +302,7 @@ class EmailPollerGreenMailTest {
         deliver("Second");
         EmailReceiverProperties properties = imap();
         properties.setUnreadOnly(true);
-        properties.setMarkAsRead(true);
+        properties.setAfterProcessingAction(ACTION_MARK_AS_READ);
 
         assertEquals(List.of("First", "Second"), poll(properties));
         assertTrue(seen("First"));
@@ -312,7 +317,7 @@ class EmailPollerGreenMailTest {
         deliver("Refused");
         EmailReceiverProperties properties = imap();
         properties.setUnreadOnly(true);
-        properties.setMarkAsRead(true);
+        properties.setAfterProcessingAction(ACTION_MARK_AS_READ);
 
         assertEquals(List.of("Accepted", "Refused"), poll(properties, "Accepted"::equals));
         assertTrue(seen("Accepted"));
@@ -326,7 +331,7 @@ class EmailPollerGreenMailTest {
         deliver("Fine");
         EmailReceiverProperties properties = imap();
         properties.setUnreadOnly(true);
-        properties.setMarkAsRead(true);
+        properties.setAfterProcessingAction(ACTION_MARK_AS_READ);
         List<String> handled = new ArrayList<>();
 
         new EmailPoller(properties, port(properties)).poll((xml, sourceMap) -> {
@@ -347,8 +352,7 @@ class EmailPollerGreenMailTest {
         deliver("Accepted");
         deliver("Refused");
         EmailReceiverProperties properties = imap();
-        properties.setDeleteAfterFetch(true);
-        properties.setMarkAsRead(true); // ignored when deleting
+        properties.setAfterProcessingAction(ACTION_DELETE);
 
         assertEquals(List.of("Accepted", "Refused"), poll(properties, "Accepted"::equals));
         assertEquals(1, stored().size());
@@ -383,16 +387,17 @@ class EmailPollerGreenMailTest {
         assertThrows(MessagingException.class, () -> poll(properties));
     }
 
-    // --- IMAP: Move to folder and the error folder (issue 7) ---------------------------------
+    // --- IMAP: Move and the error actions (issue 7) ------------------------------------------
 
     private EmailReceiverProperties imapMove() {
         EmailReceiverProperties properties = imap();
-        properties.setMoveToFolder(true);
+        properties.setAfterProcessingAction(ACTION_MOVE);
+        properties.setMoveToFolder("Processed");
         return properties;
     }
 
     @Test
-    void imapMoveToFolderMovesHandledMailAndCreatesTheFolder() throws Exception {
+    void imapMoveMovesHandledMailAsReadAndCreatesTheFolder() throws Exception {
         deliver("Accepted");
         deliver("Refused");
         assertNull(folder("Processed"));
@@ -400,8 +405,10 @@ class EmailPollerGreenMailTest {
         assertEquals(List.of("Accepted", "Refused"), poll(imapMove(), "Accepted"::equals));
 
         assertEquals(List.of("Refused"), subjects(inbox()));
-        assertNotNull(folder("Processed"), "the processed folder is created");
+        assertFalse(seen("Refused"));
+        assertNotNull(folder("Processed"), "the move-to folder is created");
         assertEquals(List.of("Accepted"), subjects(folder("Processed")));
+        assertTrue(seen(folder("Processed"), "Accepted"));
         // The inbox now only has what is still to be done.
         assertEquals(List.of("Refused"), poll(imapMove()));
         assertEquals(List.of("Accepted", "Refused"), subjects(folder("Processed")));
@@ -409,11 +416,11 @@ class EmailPollerGreenMailTest {
     }
 
     @Test
-    void imapMoveToFolderWithCopyAndDeleteWhenMoveIsNotUsed() throws Exception {
+    void imapMoveWithCopyAndDeleteWhenMoveIsNotUsed() throws Exception {
         deliver("Accepted");
         deliver("Refused");
         EmailReceiverProperties properties = imapMove();
-        properties.setProcessedFolder("Done");
+        properties.setMoveToFolder("Done");
         EmailPoller poller = new EmailPoller(properties, port(properties));
         poller.useMoveCommand = false;
 
@@ -421,10 +428,11 @@ class EmailPollerGreenMailTest {
 
         assertEquals(List.of("Refused"), subjects(inbox()));
         assertEquals(List.of("Accepted"), subjects(folder("Done")));
+        assertTrue(seen(folder("Done"), "Accepted"));
     }
 
     @Test
-    void imapMoveToFolderUsesAnExistingFolder() throws Exception {
+    void imapMoveUsesAnExistingFolder() throws Exception {
         MailFolder processed = greenMail.getManagers().getImapHostManager().createMailbox(user, "Processed");
         processed.appendMessage(mail("Earlier"), new Flags(), new Date());
         deliver("New");
@@ -436,37 +444,10 @@ class EmailPollerGreenMailTest {
     }
 
     @Test
-    void imapMoveToFolderMarksTheMovedMailAsReadWhenMarkAsReadIsOn() throws Exception {
-        deliver("Read");
-        EmailReceiverProperties properties = imapMove();
-        properties.setMarkAsRead(true);
-        poll(properties);
-
-        deliver("Unread");
-        properties.setMarkAsRead(false);
-        poll(properties);
-
-        assertTrue(seen(folder("Processed"), "Read"));
-        assertFalse(seen(folder("Processed"), "Unread"));
-    }
-
-    @Test
-    void imapMoveToFolderWinsOverDeleteAfterFetch() throws Exception {
+    void imapMoveToTheReadFolderFails() throws Exception {
         deliver("First");
         EmailReceiverProperties properties = imapMove();
-        properties.setDeleteAfterFetch(true);
-
-        poll(properties);
-
-        assertEquals(List.of(), subjects(inbox()));
-        assertEquals(List.of("First"), subjects(folder("Processed")));
-    }
-
-    @Test
-    void imapProcessedFolderEqualToTheReadFolderFails() throws Exception {
-        deliver("First");
-        EmailReceiverProperties properties = imapMove();
-        properties.setProcessedFolder("INBOX");
+        properties.setMoveToFolder("INBOX");
 
         MessagingException e = assertThrows(MessagingException.class, () -> poll(properties));
         assertTrue(e.getMessage().contains("is the folder being read"), e.getMessage());
@@ -474,13 +455,25 @@ class EmailPollerGreenMailTest {
     }
 
     @Test
-    void imapErrorFolderReceivesMailThatCouldNotBeDispatched() throws Exception {
+    void imapMoveWithoutAFolderFails() throws Exception {
+        deliver("First");
+        EmailReceiverProperties properties = imapMove();
+        properties.setMoveToFolder(" ");
+
+        MessagingException e = assertThrows(MessagingException.class, () -> poll(properties));
+        assertTrue(e.getMessage().contains("Move-to folder is empty"), e.getMessage());
+        assertEquals(1, stored().size());
+    }
+
+    @Test
+    void imapErrorMoveReceivesMailThatCouldNotBeDispatched() throws Exception {
         deliver("Accepted");
         deliver("Refused");
         EmailReceiverProperties properties = imap();
         properties.setUnreadOnly(true);
-        properties.setMarkAsRead(true);
-        properties.setErrorFolder("Error");
+        properties.setAfterProcessingAction(ACTION_MARK_AS_READ);
+        properties.setErrorAction(ACTION_MOVE);
+        properties.setErrorMoveToFolder("Error");
 
         assertEquals(List.of("Accepted", "Refused"), poll(properties, "Accepted"::equals));
 
@@ -491,11 +484,12 @@ class EmailPollerGreenMailTest {
     }
 
     @Test
-    void imapErrorFolderTogetherWithMoveToFolder() throws Exception {
+    void imapErrorMoveTogetherWithMove() throws Exception {
         deliver("Accepted");
         deliver("Refused");
         EmailReceiverProperties properties = imapMove();
-        properties.setErrorFolder("Error");
+        properties.setErrorAction(ACTION_MOVE);
+        properties.setErrorMoveToFolder("Error");
         EmailPoller poller = new EmailPoller(properties, port(properties));
         poller.useMoveCommand = false;
 
@@ -507,11 +501,12 @@ class EmailPollerGreenMailTest {
     }
 
     @Test
-    void imapErrorFolderReceivesMailWhoseHandlerThrew() throws Exception {
+    void imapErrorMoveReceivesMailWhoseHandlerThrew() throws Exception {
         deliver("Broken");
         deliver("Fine");
         EmailReceiverProperties properties = imap();
-        properties.setErrorFolder("Error");
+        properties.setErrorAction(ACTION_MOVE);
+        properties.setErrorMoveToFolder("Error");
 
         new EmailPoller(properties, port(properties)).poll((xml, sourceMap) -> {
             if ("Broken".equals(sourceMap.get("subject"))) {
@@ -525,10 +520,23 @@ class EmailPollerGreenMailTest {
     }
 
     @Test
+    void imapErrorDeleteRemovesOnlyFailedMail() throws Exception {
+        deliver("Accepted");
+        deliver("Refused");
+        EmailReceiverProperties properties = imap();
+        properties.setErrorAction(ACTION_DELETE);
+
+        poll(properties, "Accepted"::equals);
+
+        assertEquals(List.of("Accepted"), subjects(inbox()));
+    }
+
+    @Test
     void imapSkippedMailStaysWhereItIs() throws Exception {
         deliver("First");
         EmailReceiverProperties properties = imapMove();
-        properties.setErrorFolder("Error");
+        properties.setErrorAction(ACTION_MOVE);
+        properties.setErrorMoveToFolder("Error");
 
         new EmailPoller(properties, port(properties)).poll((xml, sourceMap) -> SKIPPED);
 
@@ -538,26 +546,51 @@ class EmailPollerGreenMailTest {
     }
 
     @Test
-    void imapErrorFolderEqualToTheReadFolderFails() throws Exception {
+    void imapErrorMoveToTheReadFolderFails() throws Exception {
         EmailReceiverProperties properties = imap();
-        properties.setErrorFolder("INBOX");
+        properties.setErrorAction(ACTION_MOVE);
+        properties.setErrorMoveToFolder("INBOX");
 
         assertThrows(MessagingException.class, () -> poll(properties));
     }
 
     @Test
-    void pop3IgnoresMoveToFolderAndTheErrorFolder() throws Exception {
+    void imapChannelSavedBeforeTheActionsKeepsDeleteAfterFetch() throws Exception {
+        deliver("First");
+        EmailReceiverProperties properties = imap();
+        properties.setAfterProcessingAction(null); // as XStream leaves it for an older channel
+        properties.setDeleteAfterFetch(true);
+
+        poll(properties);
+
+        assertEquals(List.of(), subjects(inbox()));
+    }
+
+    @Test
+    void pop3IgnoresMoveAndErrorMove() throws Exception {
         deliver("Accepted");
         deliver("Refused");
         EmailReceiverProperties properties = pop3();
-        properties.setMoveToFolder(true);
-        properties.setErrorFolder("Error");
-        properties.setDeleteAfterFetch(true);
+        properties.setAfterProcessingAction(ACTION_MOVE);
+        properties.setErrorAction(ACTION_MOVE);
+        properties.setErrorMoveToFolder("Error");
 
         assertEquals(List.of("Accepted", "Refused"), poll(properties, "Accepted"::equals));
 
-        assertEquals(List.of("Refused"), subjects(inbox()));
+        assertEquals(List.of("Accepted", "Refused"), subjects(inbox()));
         assertNull(folder("Processed"));
         assertNull(folder("Error"));
+    }
+
+    @Test
+    void pop3ErrorDeleteRemovesOnlyFailedMail() throws Exception {
+        deliver("Accepted");
+        deliver("Refused");
+        EmailReceiverProperties properties = pop3();
+        properties.setErrorAction(ACTION_DELETE);
+
+        poll(properties, "Accepted"::equals);
+
+        assertEquals(List.of("Accepted"), subjects(inbox()));
     }
 }

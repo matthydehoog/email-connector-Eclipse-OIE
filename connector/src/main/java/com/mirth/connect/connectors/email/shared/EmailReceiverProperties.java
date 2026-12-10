@@ -32,7 +32,12 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     public static final String MAIL_POP3 = "POP3";
     public static final String MAIL_IMAP = "IMAP";
     public static final String DEFAULT_FOLDER = "INBOX";
-    public static final String DEFAULT_PROCESSED_FOLDER = "Processed";
+
+    /** After processing / error actions. MARK_AS_READ and MOVE are IMAP only. */
+    public static final String ACTION_NONE = "NONE";
+    public static final String ACTION_MARK_AS_READ = "MARK_AS_READ";
+    public static final String ACTION_MOVE = "MOVE";
+    public static final String ACTION_DELETE = "DELETE";
 
     private PollConnectorProperties pollConnectorProperties;
     private SourceConnectorProperties sourceConnectorProperties;
@@ -43,14 +48,17 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     private boolean useSsl;
     private String username;
     private String password;
+    // Before 3.2 the only after-processing settings; still written for a downgrade, read for older channels.
     private boolean deleteAfterFetch;
     // IMAP only
     private String folder;
     private boolean unreadOnly;
     private boolean markAsRead;
-    private boolean moveToFolder;
-    private String processedFolder;
-    private String errorFolder;
+    // After processing (null in channels saved before 3.2: derived from deleteAfterFetch and markAsRead)
+    private String afterProcessingAction;
+    private String moveToFolder;
+    private String errorAction;
+    private String errorMoveToFolder;
 
     public EmailReceiverProperties() {
         pollConnectorProperties = new PollConnectorProperties();
@@ -68,9 +76,10 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         folder = DEFAULT_FOLDER;
         unreadOnly = true;
         markAsRead = true;
-        moveToFolder = false;
-        processedFolder = DEFAULT_PROCESSED_FOLDER;
-        errorFolder = "";
+        afterProcessingAction = ACTION_MARK_AS_READ;
+        moveToFolder = "Processed";
+        errorAction = ACTION_NONE;
+        errorMoveToFolder = "Error";
     }
 
     /** The default port of a mail protocol, with or without SSL. */
@@ -123,31 +132,67 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         this.markAsRead = markAsRead;
     }
 
-    /** IMAP only: move a handled mail to {@link #getProcessedFolder()} instead of leaving or deleting it. */
-    public boolean isMoveToFolder() {
-        return moveToFolder;
+    /**
+     * What happens to a mail once the channel accepted it: NONE, MARK_AS_READ (IMAP), MOVE (IMAP, to
+     * {@link #getMoveToFolder()}, marked as read) or DELETE. POP3 only knows NONE and DELETE. Channels saved
+     * before this setting existed get it from Delete after fetch and Mark as read, so they behave as before.
+     */
+    public String getAfterProcessingAction() {
+        String action = afterProcessingAction;
+        if (action == null || action.isEmpty()) {
+            action = deleteAfterFetch ? ACTION_DELETE : markAsRead ? ACTION_MARK_AS_READ : ACTION_NONE;
+        }
+        return forProtocol(action, true);
     }
 
-    public void setMoveToFolder(boolean moveToFolder) {
+    /** Also keeps the older Delete after fetch and Mark as read in step, so a downgrade behaves alike. */
+    public void setAfterProcessingAction(String afterProcessingAction) {
+        this.afterProcessingAction = afterProcessingAction;
+        if (afterProcessingAction != null) {
+            deleteAfterFetch = ACTION_DELETE.equals(afterProcessingAction);
+            markAsRead = ACTION_MARK_AS_READ.equals(afterProcessingAction) || ACTION_MOVE.equals(afterProcessingAction);
+        }
+    }
+
+    /** IMAP only: the folder handled mail is moved to with the MOVE action. */
+    public String getMoveToFolder() {
+        return moveToFolder == null ? "" : moveToFolder;
+    }
+
+    public void setMoveToFolder(String moveToFolder) {
         this.moveToFolder = moveToFolder;
     }
 
-    /** IMAP only: the folder handled mail is moved to with Move to folder; "Processed" when empty. */
-    public String getProcessedFolder() {
-        return processedFolder == null || processedFolder.trim().isEmpty() ? DEFAULT_PROCESSED_FOLDER : processedFolder;
+    /**
+     * What happens to a mail that could not be read or handed to the channel: NONE (left where it is and
+     * tried again on the next poll), MOVE (IMAP, to {@link #getErrorMoveToFolder()}) or DELETE.
+     */
+    public String getErrorAction() {
+        return forProtocol(errorAction == null || errorAction.isEmpty() ? ACTION_NONE : errorAction, false);
     }
 
-    public void setProcessedFolder(String processedFolder) {
-        this.processedFolder = processedFolder;
+    public void setErrorAction(String errorAction) {
+        this.errorAction = errorAction;
     }
 
-    /** IMAP only: the folder mail that could not be dispatched is moved to; empty (the default) leaves it in place. */
-    public String getErrorFolder() {
-        return errorFolder == null ? "" : errorFolder;
+    /** IMAP only: the folder failed mail is moved to with the MOVE error action. */
+    public String getErrorMoveToFolder() {
+        return errorMoveToFolder == null ? "" : errorMoveToFolder;
     }
 
-    public void setErrorFolder(String errorFolder) {
-        this.errorFolder = errorFolder;
+    public void setErrorMoveToFolder(String errorMoveToFolder) {
+        this.errorMoveToFolder = errorMoveToFolder;
+    }
+
+    /** An action this protocol supports: POP3 can only delete; unknown values are NONE. */
+    private String forProtocol(String action, boolean afterProcessing) {
+        if (ACTION_DELETE.equals(action)) {
+            return action;
+        }
+        if (isImap() && (ACTION_MOVE.equals(action) || (afterProcessing && ACTION_MARK_AS_READ.equals(action)))) {
+            return action;
+        }
+        return ACTION_NONE;
     }
 
     @Override
@@ -235,8 +280,8 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
 
     @Override
     public int hashCode() {
-        return java.util.Objects.hash(mailProtocol, host, port, useSsl, username, deleteAfterFetch, folder, unreadOnly, markAsRead, moveToFolder,
-                processedFolder, errorFolder);
+        return java.util.Objects.hash(mailProtocol, host, port, useSsl, username, deleteAfterFetch, folder, unreadOnly, markAsRead,
+                afterProcessingAction, moveToFolder, errorAction, errorMoveToFolder);
     }
 
     // @formatter:off
@@ -269,8 +314,8 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         purgedProperties.put("mailProtocol", getMailProtocol());
         purgedProperties.put("unreadOnly", unreadOnly);
         purgedProperties.put("markAsRead", markAsRead);
-        purgedProperties.put("moveToFolder", moveToFolder);
-        purgedProperties.put("errorFolder", !getErrorFolder().trim().isEmpty());
+        purgedProperties.put("afterProcessingAction", getAfterProcessingAction());
+        purgedProperties.put("errorAction", getErrorAction());
         return purgedProperties;
     }
 }

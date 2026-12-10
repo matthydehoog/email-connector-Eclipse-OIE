@@ -6,8 +6,10 @@
 
 package com.mirth.connect.connectors.email.client;
 
+import javax.swing.ButtonGroup;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 
 import net.miginfocom.swing.MigLayout;
 
@@ -15,6 +17,7 @@ import com.mirth.connect.client.ui.UIConstants;
 import com.mirth.connect.client.ui.components.MirthCheckBox;
 import com.mirth.connect.client.ui.components.MirthComboBox;
 import com.mirth.connect.client.ui.components.MirthPasswordField;
+import com.mirth.connect.client.ui.components.MirthRadioButton;
 import com.mirth.connect.client.ui.components.MirthTextField;
 import com.mirth.connect.client.ui.panels.connectors.ConnectorSettingsPanel;
 import com.mirth.connect.connectors.email.shared.EmailReceiverProperties;
@@ -46,11 +49,10 @@ public class EmailReader extends ConnectorSettingsPanel {
         properties.setPassword(new String(passwordField.getPassword()));
         properties.setFolder(folderField.getText().trim());
         properties.setUnreadOnly(unreadCheckBox.isSelected());
-        properties.setMarkAsRead(markReadCheckBox.isSelected());
-        properties.setDeleteAfterFetch(deleteCheckBox.isSelected());
-        properties.setMoveToFolder(moveCheckBox.isSelected());
-        properties.setProcessedFolder(processedFolderField.getText().trim());
-        properties.setErrorFolder(errorFolderField.getText().trim());
+        properties.setAfterProcessingAction(selectedAfterProcessingAction());
+        properties.setMoveToFolder(moveToFolderField.getText().trim());
+        properties.setErrorAction(selectedErrorAction());
+        properties.setErrorMoveToFolder(errorMoveToFolderField.getText().trim());
 
         return properties;
     }
@@ -70,11 +72,10 @@ public class EmailReader extends ConnectorSettingsPanel {
             passwordField.setText(props.getPassword());
             folderField.setText(props.getFolder());
             unreadCheckBox.setSelected(props.isUnreadOnly());
-            markReadCheckBox.setSelected(props.isMarkAsRead());
-            deleteCheckBox.setSelected(props.isDeleteAfterFetch());
-            moveCheckBox.setSelected(props.isMoveToFolder());
-            processedFolderField.setText(props.getProcessedFolder());
-            errorFolderField.setText(props.getErrorFolder());
+            selectAfterProcessingAction(props.getAfterProcessingAction());
+            moveToFolderField.setText(props.getMoveToFolder());
+            selectErrorAction(props.getErrorAction());
+            errorMoveToFolderField.setText(props.getErrorMoveToFolder());
         } finally {
             loading = false;
         }
@@ -122,19 +123,19 @@ public class EmailReader extends ConnectorSettingsPanel {
 
         // Moving mail to the folder that is being read would dispatch it again on every poll.
         String folder = folderField.getText().trim();
-        String processed = processedFolderField.getText().trim();
-        if (props.isImap() && props.isMoveToFolder() && (processed.isEmpty() || processed.equalsIgnoreCase(folder))) {
+        if (EmailReceiverProperties.ACTION_MOVE.equals(props.getAfterProcessingAction())
+                && !isValidMoveToFolder(moveToFolderField.getText(), folder)) {
             valid = false;
             if (highlight) {
-                processedFolderField.setBackground(UIConstants.INVALID_COLOR);
+                moveToFolderField.setBackground(UIConstants.INVALID_COLOR);
             }
         }
 
-        if (props.isImap() && !errorFolderField.getText().trim().isEmpty()
-                && errorFolderField.getText().trim().equalsIgnoreCase(folder)) {
+        if (EmailReceiverProperties.ACTION_MOVE.equals(props.getErrorAction())
+                && !isValidMoveToFolder(errorMoveToFolderField.getText(), folder)) {
             valid = false;
             if (highlight) {
-                errorFolderField.setBackground(UIConstants.INVALID_COLOR);
+                errorMoveToFolderField.setBackground(UIConstants.INVALID_COLOR);
             }
         }
 
@@ -147,8 +148,55 @@ public class EmailReader extends ConnectorSettingsPanel {
         portField.setBackground(null);
         usernameField.setBackground(null);
         folderField.setBackground(null);
-        processedFolderField.setBackground(null);
-        errorFolderField.setBackground(null);
+        moveToFolderField.setBackground(null);
+        errorMoveToFolderField.setBackground(null);
+    }
+
+    private static boolean isValidMoveToFolder(String moveToFolder, String folder) {
+        String name = moveToFolder.trim();
+        return !name.isEmpty() && !name.equalsIgnoreCase(folder);
+    }
+
+    private String selectedAfterProcessingAction() {
+        if (afterMarkReadRadio.isSelected()) {
+            return EmailReceiverProperties.ACTION_MARK_AS_READ;
+        } else if (afterMoveRadio.isSelected()) {
+            return EmailReceiverProperties.ACTION_MOVE;
+        } else if (afterDeleteRadio.isSelected()) {
+            return EmailReceiverProperties.ACTION_DELETE;
+        }
+        return EmailReceiverProperties.ACTION_NONE;
+    }
+
+    private void selectAfterProcessingAction(String action) {
+        if (EmailReceiverProperties.ACTION_MARK_AS_READ.equals(action)) {
+            afterMarkReadRadio.setSelected(true);
+        } else if (EmailReceiverProperties.ACTION_MOVE.equals(action)) {
+            afterMoveRadio.setSelected(true);
+        } else if (EmailReceiverProperties.ACTION_DELETE.equals(action)) {
+            afterDeleteRadio.setSelected(true);
+        } else {
+            afterNoneRadio.setSelected(true);
+        }
+    }
+
+    private String selectedErrorAction() {
+        if (errorMoveRadio.isSelected()) {
+            return EmailReceiverProperties.ACTION_MOVE;
+        } else if (errorDeleteRadio.isSelected()) {
+            return EmailReceiverProperties.ACTION_DELETE;
+        }
+        return EmailReceiverProperties.ACTION_NONE;
+    }
+
+    private void selectErrorAction(String action) {
+        if (EmailReceiverProperties.ACTION_MOVE.equals(action)) {
+            errorMoveRadio.setSelected(true);
+        } else if (EmailReceiverProperties.ACTION_DELETE.equals(action)) {
+            errorDeleteRadio.setSelected(true);
+        } else {
+            errorNoneRadio.setSelected(true);
+        }
     }
 
     private static boolean isValidPort(String value) {
@@ -165,29 +213,48 @@ public class EmailReader extends ConnectorSettingsPanel {
     }
 
     /**
-     * Shows the IMAP-only fields for IMAP. Marking as read is pointless when the mail is deleted anyway.
-     * On IMAP, Move to folder replaces Delete after fetch.
+     * Shows the IMAP-only fields and actions for IMAP (POP3 can only delete) and, like the File Reader,
+     * enables a move-to folder only when its action is Move.
      */
     private void updateProtocolFields() {
         boolean imap = isImapSelected();
-        boolean move = imap && moveCheckBox.isSelected();
+        if (!imap && (afterMarkReadRadio.isSelected() || afterMoveRadio.isSelected())) {
+            afterNoneRadio.setSelected(true);
+        }
+        if (!imap && errorMoveRadio.isSelected()) {
+            errorNoneRadio.setSelected(true);
+        }
         folderLabel.setVisible(imap);
         folderField.setVisible(imap);
         unreadLabel.setVisible(imap);
         unreadCheckBox.setVisible(imap);
-        markReadLabel.setVisible(imap);
-        markReadCheckBox.setVisible(imap);
-        markReadCheckBox.setEnabled(move || !deleteCheckBox.isSelected());
-        moveLabel.setVisible(imap);
-        moveCheckBox.setVisible(imap);
-        processedFolderLabel.setVisible(move);
-        processedFolderField.setVisible(move);
-        errorFolderLabel.setVisible(imap);
-        errorFolderField.setVisible(imap);
-        deleteLabel.setVisible(!move);
-        deleteCheckBox.setVisible(!move);
+        afterMarkReadRadio.setVisible(imap);
+        afterMoveRadio.setVisible(imap);
+        moveToFolderLabel.setVisible(imap);
+        moveToFolderField.setVisible(imap);
+        errorMoveRadio.setVisible(imap);
+        errorMoveToFolderLabel.setVisible(imap);
+        errorMoveToFolderField.setVisible(imap);
+        updateActionFields();
         revalidate();
         repaint();
+    }
+
+    private void updateActionFields() {
+        boolean move = afterMoveRadio.isSelected();
+        moveToFolderLabel.setEnabled(move);
+        moveToFolderField.setEnabled(move);
+        boolean errorMove = errorMoveRadio.isSelected();
+        errorMoveToFolderLabel.setEnabled(errorMove);
+        errorMoveToFolderField.setEnabled(errorMove);
+    }
+
+    /** A new IMAP channel should not fetch the same mail on every poll: switching to IMAP turns None into Mark as read. */
+    private void protocolChanged() {
+        if (!loading && isImapSelected() && afterNoneRadio.isSelected()) {
+            afterMarkReadRadio.setSelected(true);
+        }
+        protocolOrSslChanged();
     }
 
     /** A default port (110/143/993/995) follows the protocol and SSL choice; a custom port is left alone. */
@@ -206,7 +273,7 @@ public class EmailReader extends ConnectorSettingsPanel {
         protocolComboBox = new MirthComboBox<String>();
         protocolComboBox.setModel(new DefaultComboBoxModel<String>(new String[] { EmailReceiverProperties.MAIL_POP3, EmailReceiverProperties.MAIL_IMAP }));
         protocolComboBox.setToolTipText("POP3 downloads what is in the mailbox. IMAP can read one folder and keep track of read mails.");
-        protocolComboBox.addActionListener(evt -> protocolOrSslChanged());
+        protocolComboBox.addActionListener(evt -> protocolChanged());
 
         hostLabel = new JLabel("Host:");
         hostField = new MirthTextField();
@@ -236,30 +303,47 @@ public class EmailReader extends ConnectorSettingsPanel {
         unreadCheckBox.setBackground(UIConstants.BACKGROUND_COLOR);
         unreadCheckBox.setToolTipText("With this off, every poll dispatches every mail in the folder again (unless they are deleted)");
 
-        markReadLabel = new JLabel("Mark as read:");
-        markReadCheckBox = new MirthCheckBox("Mark a mail as read once it was handed to the channel");
-        markReadCheckBox.setBackground(UIConstants.BACKGROUND_COLOR);
-        markReadCheckBox.setToolTipText("Together with Only unread this makes sure every mail is fetched once. Not needed when the mail is deleted.");
+        afterProcessingLabel = new JLabel("After Processing Action:");
+        afterNoneRadio = radio("None", "Leave the mail as it is. With Only unread off, every poll dispatches it again.");
+        afterMarkReadRadio = radio("Mark as Read", "IMAP: mark the mail as read once it was handed to the channel. Together with Only unread every mail is fetched once.");
+        afterMoveRadio = radio("Move", "IMAP: move the mail to the move-to folder (as read) once it was handed to the channel, so the folder that is read only shows what is still to be done.");
+        afterDeleteRadio = radio("Delete", "Delete the mail from the server once it was handed to the channel.");
+        ButtonGroup afterGroup = new ButtonGroup();
+        afterProcessingPanel = radioPanel(afterGroup, afterNoneRadio, afterMarkReadRadio, afterMoveRadio, afterDeleteRadio);
 
-        deleteLabel = new JLabel("Delete after fetch:");
-        deleteCheckBox = new MirthCheckBox("Delete a mail from the server once it was handed to the channel");
-        deleteCheckBox.setBackground(UIConstants.BACKGROUND_COLOR);
-        deleteCheckBox.setToolTipText("POP3: with this off, every poll dispatches every mail in the mailbox again");
-        deleteCheckBox.addActionListener(evt -> updateProtocolFields());
+        moveToFolderLabel = new JLabel("Move-to Folder:");
+        moveToFolderField = new MirthTextField();
+        moveToFolderField.setToolTipText("IMAP folder handled mail is moved to, e.g. Processed or INBOX/Processed. Created when it does not exist.");
 
-        moveLabel = new JLabel("Move to folder:");
-        moveCheckBox = new MirthCheckBox("Move a mail to the processed folder once it was handed to the channel");
-        moveCheckBox.setBackground(UIConstants.BACKGROUND_COLOR);
-        moveCheckBox.setToolTipText("Keeps the folder that is read for what is still to be done. Replaces Delete after fetch.");
-        moveCheckBox.addActionListener(evt -> updateProtocolFields());
+        errorActionLabel = new JLabel("Error Action:");
+        errorNoneRadio = radio("None", "Leave a mail that could not be read or handed to the channel where it is; it is tried again on the next poll.");
+        errorMoveRadio = radio("Move", "IMAP: move a mail that could not be read or handed to the channel to the error move-to folder.");
+        errorDeleteRadio = radio("Delete", "Delete a mail that could not be read or handed to the channel. The mail is lost.");
+        ButtonGroup errorGroup = new ButtonGroup();
+        errorActionPanel = radioPanel(errorGroup, errorNoneRadio, errorMoveRadio, errorDeleteRadio);
 
-        processedFolderLabel = new JLabel("Processed folder:");
-        processedFolderField = new MirthTextField();
-        processedFolderField.setToolTipText("IMAP folder handled mail is moved to, e.g. Processed or INBOX/Processed. Created when it does not exist.");
+        errorMoveToFolderLabel = new JLabel("Error Move-to Folder:");
+        errorMoveToFolderField = new MirthTextField();
+        errorMoveToFolderField.setToolTipText("IMAP folder failed mail is moved to, e.g. Error. Created when it does not exist.");
+    }
 
-        errorFolderLabel = new JLabel("Error folder:");
-        errorFolderField = new MirthTextField();
-        errorFolderField.setToolTipText("Optional. IMAP folder mail that could not be dispatched is moved to, e.g. Error. Empty: such mail stays where it is and is tried again.");
+    private MirthRadioButton radio(String text, String toolTip) {
+        MirthRadioButton radio = new MirthRadioButton(text);
+        radio.setBackground(UIConstants.BACKGROUND_COLOR);
+        radio.setFocusable(false);
+        radio.setToolTipText(toolTip);
+        radio.addActionListener(evt -> updateActionFields());
+        return radio;
+    }
+
+    private static JPanel radioPanel(ButtonGroup group, MirthRadioButton... radios) {
+        JPanel panel = new JPanel(new MigLayout("insets 0, novisualpadding, hidemode 3, gap 6 0"));
+        panel.setBackground(UIConstants.BACKGROUND_COLOR);
+        for (MirthRadioButton radio : radios) {
+            group.add(radio);
+            panel.add(radio);
+        }
+        return panel;
     }
 
     private void initLayout() {
@@ -282,16 +366,14 @@ public class EmailReader extends ConnectorSettingsPanel {
         add(folderField, "w 200!, wrap");
         add(unreadLabel, "right");
         add(unreadCheckBox, "wrap");
-        add(markReadLabel, "right");
-        add(markReadCheckBox, "wrap");
-        add(moveLabel, "right");
-        add(moveCheckBox, "wrap");
-        add(processedFolderLabel, "right");
-        add(processedFolderField, "w 200!, wrap");
-        add(deleteLabel, "right");
-        add(deleteCheckBox, "wrap");
-        add(errorFolderLabel, "right");
-        add(errorFolderField, "w 200!, wrap");
+        add(afterProcessingLabel, "right");
+        add(afterProcessingPanel, "wrap");
+        add(moveToFolderLabel, "right");
+        add(moveToFolderField, "w 200!, wrap");
+        add(errorActionLabel, "right");
+        add(errorActionPanel, "wrap");
+        add(errorMoveToFolderLabel, "right");
+        add(errorMoveToFolderField, "w 200!, wrap");
     }
 
     private boolean loading;
@@ -312,14 +394,19 @@ public class EmailReader extends ConnectorSettingsPanel {
     private MirthTextField folderField;
     private JLabel unreadLabel;
     private MirthCheckBox unreadCheckBox;
-    private JLabel markReadLabel;
-    private MirthCheckBox markReadCheckBox;
-    private JLabel deleteLabel;
-    private MirthCheckBox deleteCheckBox;
-    private JLabel moveLabel;
-    private MirthCheckBox moveCheckBox;
-    private JLabel processedFolderLabel;
-    private MirthTextField processedFolderField;
-    private JLabel errorFolderLabel;
-    private MirthTextField errorFolderField;
+    private JLabel afterProcessingLabel;
+    private JPanel afterProcessingPanel;
+    private MirthRadioButton afterNoneRadio;
+    private MirthRadioButton afterMarkReadRadio;
+    private MirthRadioButton afterMoveRadio;
+    private MirthRadioButton afterDeleteRadio;
+    private JLabel moveToFolderLabel;
+    private MirthTextField moveToFolderField;
+    private JLabel errorActionLabel;
+    private JPanel errorActionPanel;
+    private MirthRadioButton errorNoneRadio;
+    private MirthRadioButton errorMoveRadio;
+    private MirthRadioButton errorDeleteRadio;
+    private JLabel errorMoveToFolderLabel;
+    private MirthTextField errorMoveToFolderField;
 }

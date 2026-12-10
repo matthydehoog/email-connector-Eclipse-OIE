@@ -131,11 +131,11 @@ The engine calls `EmailReceiver.poll()` on the schedule of the polling settings 
 2. Parse the port; an invalid port is an error event, and the poll ends.
 3. `new EmailPoller(properties, port).poll(this::dispatchMail)`:
    1. Build the JavaMail `Properties` for `pop3`, `pop3s`, `imap` or `imaps`, with 15 second connect and read timeouts.
-   2. Connect, open the folder (POP3: `INBOX`; IMAP: the configured folder), read-write only when it must delete or mark.
+   2. Connect, open the folder (POP3: `INBOX`; IMAP: the configured folder), read-write only when an action is not *None*. For IMAP, look up the move-to folders the actions need and create them when missing.
    3. Get the messages: all of them, or for IMAP with *Only unread* the ones without the `SEEN` flag.
-   4. For each message: build the XML and the source map, call the handler, and **only when the handler returned true** set `DELETED` or `SEEN`.
-   5. Close the folder (expunging when *Delete after fetch* is on) and the store.
-4. `dispatchMail` dispatches a `RawMessage` with the XML and the source map. It returns `true` when the engine accepted the message, `false` when the connector is stopping or the engine refused it (`ChannelException`). `finishDispatch` is always called.
+   4. For each message: build the XML and the source map, call the handler, and apply the *after processing action* when it returned `DISPATCHED`, the *error action* when it returned `FAILED` or threw, and nothing when it returned `SKIPPED`.
+   5. Close the folder (expunging when a mail was flagged `DELETED`) and the store.
+4. `dispatchMail` dispatches a `RawMessage` with the XML and the source map. It returns `DISPATCHED` when the engine accepted the message, `SKIPPED` when the connector is stopping and `FAILED` when the engine refused it (`ChannelException`). `finishDispatch` is always called.
 5. Any failure of the poll as a whole (connection, login, folder) is an error event in the dashboard and `mirth.log`.
 6. Status **Idle**.
 
@@ -151,17 +151,17 @@ Key behaviour:
 | --- | --- | --- |
 | Folder | Always `INBOX` | *Folder* (default `INBOX`) |
 | Which mails | All in the mailbox | All, or only unread (`FlagTerm` on `SEEN`) |
-| After a successful dispatch | Delete, if *Delete after fetch* | Delete, mark as read (`SEEN`), or move to the *Processed folder* |
-| After a failed dispatch | Leave it | Leave it, or move it to the *Error folder* |
+| After processing action | *None* or *Delete* | *None*, *Mark as read* (`SEEN`), *Move* (to the move-to folder, as read) or *Delete* |
+| Error action | *None* or *Delete* | *None*, *Move* (to the error move-to folder) or *Delete* |
 | Memory of processed mail | None: without delete, every poll sends everything again | The read flag |
 
 Details that matter:
 
 - IMAP sets `mail.imap(s).peek=true`, so **reading** a mail does not mark it as read. Only a mail that was dispatched gets `SEEN`; a mail whose dispatch failed stays unread and is tried again.
-- *Mark as read* is ignored when *Delete after fetch* is on (`setSeen = imap && markAsRead && !deleteAfterFetch`).
-- *Move to folder* (IMAP) wins over *Delete after fetch*: the constructor turns delete off when moving. *Mark as read* still applies and is set **before** the move, so the mail arrives in the processed folder as read.
-- The handler returns a `Result`: `DISPATCHED` (delete, mark or move), `FAILED` (leave it, or move it to the *Error folder*) or `SKIPPED` (the channel is stopping: leave it). An exception while reading or dispatching a mail counts as `FAILED`.
-- The processed and error folders are looked up, and created (and subscribed) when missing, right after the read folder is opened, before any mail is fetched. A folder equal to the read folder, or one that cannot be created, fails the poll with a clear `MessagingException`.
+- The actions are strings (`NONE`, `MARK_AS_READ`, `MOVE`, `DELETE`). `getAfterProcessingAction()` and `getErrorAction()` only return what the protocol supports (POP3: `NONE` or `DELETE`), so `EmailPoller` needs no protocol checks of its own.
+- A handled mail that is moved gets `SEEN` **before** the move, so it arrives in the move-to folder as read. A failed mail keeps its flags.
+- The handler returns a `Result`: `DISPATCHED` (after processing action), `FAILED` (error action) or `SKIPPED` (the channel is stopping: leave it). An exception while reading or dispatching a mail counts as `FAILED`.
+- The move-to folders are looked up, and created (and subscribed) when missing, right after the read folder is opened, before any mail is fetched. An empty folder, a folder equal to the read folder, or one that cannot be created fails the poll with a clear `MessagingException`.
 - Moving uses IMAP `MOVE` (`IMAPFolder.moveMessages`) when the server advertises it; otherwise `copyMessages` plus the `DELETED` flag, and the read folder is expunged on close. The package-private `useMoveCommand` lets the tests force the fallback.
 - Only plain connections and SSL/TLS (`pop3s`, `imaps`) are supported; STARTTLS and OAuth2 are not.
 
@@ -209,7 +209,7 @@ Channels are stored with XStream, which **does not run constructors**. A field a
 - `getMailProtocol()` returns POP3 unless the field says IMAP, so channels saved before IMAP existed (2.0.0) stay POP3.
 - `getFolder()` returns `INBOX` when empty.
 - `unreadOnly` and `markAsRead` are primitives that are `false` in such old channels. That is harmless, because those channels are POP3, where both are ignored.
-- `moveToFolder` is `false` and `processedFolder`/`errorFolder` are `null` in channels saved before *Move to folder* existed: no move and no error folder, as before. `getProcessedFolder()` returns `Processed` when empty and `getErrorFolder()` an empty string for `null`.
+- `afterProcessingAction` and `errorAction` are `null` in channels saved before the actions existed. `getAfterProcessingAction()` then derives the action from the older `deleteAfterFetch` (*Delete*) and `markAsRead` (*Mark as read*, IMAP), otherwise *None*; `getErrorAction()` returns *None*. `setAfterProcessingAction()` keeps `deleteAfterFetch` and `markAsRead` in step, so a channel still works after a downgrade. The web panel does the same in `normalizeActions()`.
 
 The constructor sets the defaults for **new** channels, including a polling interval of 60 seconds instead of the engine's 5.
 
@@ -228,8 +228,11 @@ Both panels show the same settings and follow the same rules; there is no shared
 
 | Rule | Swing (`EmailReader`) | Web (`plugin.js`) |
 | --- | --- | --- |
-| Folder, Only unread, Mark as read shown for IMAP only | `updateProtocolFields()` | `visible: isImap` |
-| Mark as read with *Delete after fetch* on | disabled | hidden |
+| Folder, Only unread and the move-to folders shown for IMAP only | `updateProtocolFields()` | `visible: isImap` |
+| Action choices: IMAP *None/Mark as Read/Move/Delete* and *None/Move/Delete*, POP3 *None/Delete* | `updateProtocolFields()` | `afterProcessingOptions`, `errorOptions` |
+| A move-to folder is greyed out unless its action is *Move* (like the File Reader) | `updateActionFields()` | `disabled` |
+| Switching to IMAP turns the action *None* into *Mark as read* | `protocolChanged()` | `protocolChanged()` |
+| A move-to folder is required for *Move* and must not be the folder that is read | `checkProperties()` | `validate()` |
 | A default port (110, 143, 993, 995) follows protocol and SSL; a custom port stays | `protocolOrSslChanged()` | `syncPort()` |
 | Host, a port from 1 to 65535 and username required | `checkProperties()` | `validate()` |
 | Folder required for IMAP | not checked (an empty folder means `INBOX`) | `validate()` |
@@ -257,7 +260,8 @@ All tests are JUnit 5 and run with every `mvn package`, locally and in the build
 | `EmailPollerTextTest` | `htmlToText` (script, style, head and comments dropped, line breaks for blocks and list items, table cells, entities) and `cleanText` (line endings, non-breaking spaces, characters illegal in XML, trailing spaces, blank lines). |
 | `EmailPollerXmlTest` | `toXml` for plain, HTML-only, `multipart/alternative` (plain wins, HTML as fallback) and `multipart/mixed` mail (attachments skipped); charsets (ISO-8859-1, windows-1252, quoted-printable, base64, missing and unknown charset as UTF-8); escaping of the headers, `]]>` in the body and characters illegal in XML. Mails are parsed from text with `MimeMessage`. |
 | `EmailPollerSourceMapTest` | The source map: all variables for IMAP, the time zone of `sentDate`, and empty values for missing headers with POP3. |
-| `EmailPollerGreenMailTest` | `EmailPoller.poll` against an embedded mail server ([GreenMail](https://greenmail-mail-test.github.io/greenmail/)) on free ports. POP3: fetch, the same mails again without *Delete after fetch*, deleting, a refused dispatch that stays on the server, *Only unread*/*Mark as read* ignored, a wrong password. IMAP: fetch without setting the read flag (peek), *Only unread*, *Mark as read*, a refused dispatch and a failing handler that leave the mail unread, *Delete after fetch* of dispatched mail only, another folder, a missing folder. *Move to folder* with `MOVE` and with copy and delete, into a new and an existing folder, read or unread, winning over delete; the *Error folder* for refused mail, for a failing handler and together with moving; a skipped mail that stays; a processed or error folder equal to the read folder; POP3 ignoring both. |
+| `EmailPollerGreenMailTest` | `EmailPoller.poll` against an embedded mail server ([GreenMail](https://greenmail-mail-test.github.io/greenmail/)) on free ports. POP3: fetch, the same mails again with *None*, *Delete*, a refused dispatch that stays on the server, *Only unread*/*Mark as read* ignored, the error action *Delete*, *Move* ignored, a wrong password. IMAP: fetch without setting the read flag (peek), *Only unread*, *Mark as read*, a refused dispatch and a failing handler that leave the mail unread, *Delete* of dispatched mail only, another folder, a missing folder. *Move* with `MOVE` and with copy and delete, into a new and an existing folder, as read; the error action *Move* for refused mail, for a failing handler and together with *Move*; the error action *Delete*; a skipped mail that stays; an empty move-to folder and one equal to the read folder; an older channel with *Delete after fetch*. |
+| `EmailReceiverPropertiesTest` | The actions: defaults, channels saved before the actions existed (IMAP and POP3), POP3 only deleting, and the older settings kept in step. |
 
 `toXml`, `htmlToText`, `cleanText` and `sourceMap` are package-private and static so the tests can call them without a server. GreenMail brings its own mail implementation; it is excluded in `pom.xml`, so the tests run against the `angus-mail` the connector ships. SSL/TLS connections are not covered: test those by hand (below).
 
@@ -265,7 +269,7 @@ All tests are JUnit 5 and run with every `mvn package`, locally and in the build
 
 1. `mvn clean package` in `connector/`.
 2. Install `connector/target/email-reader-connector-<version>.zip` on a **test** server (*Settings > Extensions > Install Extension*) and restart the service. Restart the Swing Administrator; in the web administrator, refresh with Ctrl+F5.
-3. Use a **test mailbox**, never a real one: with POP3 and *Delete after fetch* off, every poll sends every mail again; with it on, mails are deleted.
+3. Use a **test mailbox**, never a real one: with POP3 and the action *None*, every poll sends every mail again; with *Delete*, mails are deleted.
 4. Send test mails: plain text, HTML only, `multipart/alternative`, one with an attachment, one with umlauts in another charset.
 5. Check the XML and the source map (*Mappings → Source Map*) in the message browser, the read flags or deletions in the mailbox, and the dashboard's error log for a wrong password or host.
 

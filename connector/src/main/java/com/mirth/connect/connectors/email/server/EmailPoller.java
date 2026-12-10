@@ -47,10 +47,10 @@ import com.mirth.connect.connectors.email.shared.EmailReceiverProperties;
 
 /**
  * Connects to one POP3 or IMAP mailbox, reads whatever is waiting, hands each
- * message to a callback as a simple XML string and afterwards (optionally)
- * deletes it from the server or, for IMAP, marks it as read or moves it to a
- * processed folder; IMAP mail that could not be dispatched can go to an error
- * folder. No dependency on the engine; EmailReceiver wires it into the channel.
+ * message to a callback as a simple XML string and afterwards applies the
+ * after processing action (none, delete or, for IMAP, mark as read or move to a
+ * folder), or the error action for a mail that could not be dispatched. No
+ * dependency on the engine; EmailReceiver wires it into the channel.
  */
 public class EmailPoller {
 
@@ -63,11 +63,10 @@ public class EmailPoller {
     private final String password;
     private final String folderName;
     private final boolean unreadOnly;
-    private final boolean markAsRead;
-    private final boolean deleteAfterFetch;
-    private final boolean moveToFolder;
-    private final String processedFolderName;
-    private final String errorFolderName;
+    private final String afterProcessingAction;
+    private final String moveToFolderName;
+    private final String errorAction;
+    private final String errorMoveToFolderName;
     /** For the tests: copy and delete even when the server supports MOVE. */
     boolean useMoveCommand = true;
 
@@ -80,19 +79,18 @@ public class EmailPoller {
         this.password = properties.getPassword();
         this.folderName = properties.getFolder().trim();
         this.unreadOnly = properties.isUnreadOnly();
-        this.markAsRead = properties.isMarkAsRead();
-        // Moving takes the mail out of the folder already, so it wins over Delete after fetch.
-        this.moveToFolder = imap && properties.isMoveToFolder();
-        this.deleteAfterFetch = properties.isDeleteAfterFetch() && !moveToFolder;
-        this.processedFolderName = properties.getProcessedFolder().trim();
-        this.errorFolderName = imap ? properties.getErrorFolder().trim() : "";
+        // The getters only return actions the protocol supports (POP3: NONE or DELETE).
+        this.afterProcessingAction = properties.getAfterProcessingAction();
+        this.moveToFolderName = properties.getMoveToFolder().trim();
+        this.errorAction = properties.getErrorAction();
+        this.errorMoveToFolderName = properties.getErrorMoveToFolder().trim();
     }
 
     /** What became of one mail handed to the {@link MessageHandler}. */
     public enum Result {
-        /** The channel accepted the mail: delete, mark or move it as configured. */
+        /** The channel accepted the mail: apply the after processing action. */
         DISPATCHED,
-        /** The mail could not be dispatched: leave it, or move it to the error folder. */
+        /** The mail could not be dispatched: apply the error action. */
         FAILED,
         /** Not dispatched for a reason that is not the mail's fault (the channel is stopping): leave it. */
         SKIPPED
@@ -116,9 +114,11 @@ public class EmailPoller {
     public void poll(MessageHandler handler) throws MessagingException {
         String label = label();
         String protocol = (imap ? "imap" : "pop3") + (useSsl ? "s" : "");
-        // Only IMAP has a read flag; POP3 can just delete.
-        boolean setSeen = imap && markAsRead && !deleteAfterFetch;
-        boolean writable = deleteAfterFetch || setSeen || moveToFolder || !errorFolderName.isEmpty();
+        boolean move = EmailReceiverProperties.ACTION_MOVE.equals(afterProcessingAction);
+        boolean errorMove = EmailReceiverProperties.ACTION_MOVE.equals(errorAction);
+        // Every action but NONE changes the mailbox.
+        boolean writable = !EmailReceiverProperties.ACTION_NONE.equals(afterProcessingAction)
+                || !EmailReceiverProperties.ACTION_NONE.equals(errorAction);
 
         Properties mailProps = new Properties();
         mailProps.setProperty("mail.store.protocol", protocol);
@@ -134,19 +134,18 @@ public class EmailPoller {
         Session session = Session.getInstance(mailProps);
         Store store = null;
         Folder folder = null;
-        // Set when a mail was copied and flagged as deleted, so closing the folder must expunge.
-        boolean expunge = deleteAfterFetch;
+        // Set when a mail was flagged as deleted (deleted, or copied for a move), so closing the folder must expunge.
+        boolean expunge = false;
 
         try {
             store = session.getStore(protocol);
             store.connect(host, port, username, password);
 
             folder = store.getFolder(imap ? folderName : "INBOX");
-            // Deleting, moving and (on IMAP) setting the read flag need write access.
             folder.open(writable ? Folder.READ_WRITE : Folder.READ_ONLY);
 
-            Folder processedFolder = moveToFolder ? targetFolder(store, folder, processedFolderName, "Processed folder") : null;
-            Folder errorFolder = errorFolderName.isEmpty() ? null : targetFolder(store, folder, errorFolderName, "Error folder");
+            Folder moveToFolder = move ? targetFolder(store, folder, moveToFolderName, "Move-to folder") : null;
+            Folder errorMoveToFolder = errorMove ? targetFolder(store, folder, errorMoveToFolderName, "Error move-to folder") : null;
             boolean serverMoves = useMoveCommand && store instanceof IMAPStore && ((IMAPStore) store).hasCapability("MOVE");
 
             Message[] messages = imap && unreadOnly
@@ -168,22 +167,14 @@ public class EmailPoller {
 
                 try {
                     if (result == Result.DISPATCHED) {
-                        if (deleteAfterFetch) {
-                            message.setFlag(Flags.Flag.DELETED, true);
-                        } else {
-                            if (setSeen) {
-                                // Before a move, so the mail arrives in the processed folder as read.
-                                message.setFlag(Flags.Flag.SEEN, true);
-                            }
-                            if (processedFolder != null) {
-                                expunge |= move(folder, message, processedFolder, serverMoves);
-                            }
+                        if (move) {
+                            // So the mail arrives in the move-to folder as read.
+                            message.setFlag(Flags.Flag.SEEN, true);
                         }
-                    } else if (result == Result.FAILED && errorFolder != null) {
-                        logger.warn("Moving a {} message that could not be dispatched to {}", label, errorFolderName);
-                        expunge |= move(folder, message, errorFolder, serverMoves);
+                        expunge |= apply(afterProcessingAction, folder, message, moveToFolder, serverMoves);
                     } else if (result == Result.FAILED) {
-                        logger.warn("A {} message could not be dispatched; leaving it on the server", label);
+                        logger.warn("A {} message could not be dispatched; error action {}", label, errorAction);
+                        expunge |= apply(errorAction, folder, message, errorMoveToFolder, serverMoves);
                     }
                 } catch (Exception e) {
                     logger.error("Failed to delete, mark or move one {} message; leaving it where it is", label, e);
@@ -196,10 +187,34 @@ public class EmailPoller {
     }
 
     /**
+     * Applies an after processing or error action to one mail.
+     *
+     * @return true when the mail was flagged as deleted, so the folder must be expunged on close
+     */
+    private static boolean apply(String action, Folder source, Message message, Folder target, boolean serverMoves)
+            throws MessagingException {
+        switch (action) {
+            case EmailReceiverProperties.ACTION_DELETE:
+                message.setFlag(Flags.Flag.DELETED, true);
+                return true;
+            case EmailReceiverProperties.ACTION_MARK_AS_READ:
+                message.setFlag(Flags.Flag.SEEN, true);
+                return false;
+            case EmailReceiverProperties.ACTION_MOVE:
+                return move(source, message, target, serverMoves);
+            default:
+                return false;
+        }
+    }
+
+    /**
      * The IMAP folder handled or failed mail is moved to, created when it does not exist yet.
      * Fails the poll with a clear message when it is the folder being read or cannot be created.
      */
     private Folder targetFolder(Store store, Folder source, String name, String setting) throws MessagingException {
+        if (name.isEmpty()) {
+            throw new MessagingException(setting + " is empty; enter the IMAP folder to move mail to");
+        }
         Folder target = store.getFolder(name);
         if (target.getFullName().equals(source.getFullName())) {
             throw new MessagingException(setting + " \"" + name + "\" is the folder being read; choose another folder");
