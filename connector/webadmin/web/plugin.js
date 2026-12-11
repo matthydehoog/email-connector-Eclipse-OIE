@@ -48,6 +48,10 @@ const DELETE = { value: "DELETE", label: "Delete" };
 const afterProcessingOptions = (p) => (isImap(p) ? [NONE, MARK_AS_READ, MOVE, DELETE] : [NONE, DELETE]);
 const errorOptions = (p) => (isImap(p) ? [NONE, MOVE, DELETE] : [NONE, DELETE]);
 const isMove = (p) => isImap(p) && p.afterProcessingAction === "MOVE";
+const ATTACHMENT_OPTIONS = [
+  { value: false, label: "Skip" },
+  { value: true, label: "Include" }
+];
 const isErrorMove = (p) => isImap(p) && p.errorAction === "MOVE";
 
 // A channel saved before the actions existed has Delete After Fetch and Mark as Read instead.
@@ -102,7 +106,9 @@ export function createEmailReader(platform) {
         moveToFolder: "Processed",
         errorAction: "NONE",
         errorMoveToFolder: "Error",
-        includeHeaders: false
+        includeHeaders: false,
+        includeAttachments: false,
+        maxAttachmentSize: "10240"
       };
     },
 
@@ -114,6 +120,12 @@ export function createEmailReader(platform) {
       // Missing in channels saved before 3.2.
       if (properties.includeHeaders == null) {
         properties.includeHeaders = false;
+      }
+      if (properties.includeAttachments == null) {
+        properties.includeAttachments = false;
+      }
+      if (properties.maxAttachmentSize == null) {
+        properties.maxAttachmentSize = "10240";
       }
       return React.createElement(
         "div",
@@ -161,6 +173,22 @@ export function createEmailReader(platform) {
               type: "radio",
               options: YES_NO,
               tooltip: "Also put every header of the mail (Received, X- headers, ...) in a <headers> element of the message."
+            },
+            {
+              key: "includeAttachments",
+              label: "Attachments",
+              type: "radio",
+              options: ATTACHMENT_OPTIONS,
+              refresh: true,
+              tooltip: "Skip: only the text of the mail is in the message. Include: also every attachment, base64 encoded, in an <attachments> element; decode one in a transformer with FileUtil.decode()."
+            },
+            {
+              key: "maxAttachmentSize",
+              label: "Max Attachment Size (KB)",
+              type: "number",
+              width: "90px",
+              disabled: (p) => !asBool(p.includeAttachments),
+              tooltip: "A larger attachment is listed without its content, so a huge file does not end up in the message database. 0 is no limit."
             },
             { section: "After Processing" },
             {
@@ -224,6 +252,11 @@ export function createEmailReader(platform) {
       const port = Number(String(properties.port ?? "").trim());
       if (!errors.some((e) => e.key === "port") && !(Number.isInteger(port) && port >= 1 && port <= 65535)) {
         errors.push({ key: "port", label: "Port (1-65535)" });
+      }
+      // Empty or 0 is no limit, like EmailReceiverProperties.isValidMaxAttachmentSize.
+      const maxAttachmentSize = String(properties.maxAttachmentSize ?? "").trim();
+      if (asBool(properties.includeAttachments) && maxAttachmentSize !== "" && !/^\d+$/.test(maxAttachmentSize)) {
+        errors.push({ key: "maxAttachmentSize", label: "Max Attachment Size (KB, 0 is no limit)" });
       }
       return errors;
     }

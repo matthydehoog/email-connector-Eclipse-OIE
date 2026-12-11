@@ -44,8 +44,29 @@ The extension lives in [`connector/`](connector).
   ```
 
   In a transformer: `msg['headers']['header'].(@name == 'X-Sender-System').toString()`.
+- With **Attachments** set to *Include* the message also has every attachment of the mail, base64 encoded, after the body:
 
-The body is plain text only: in a `multipart/alternative` mail the `text/plain` part wins, HTML is converted to text only when there is no plain-text part, attachments and other non-text parts are skipped, illegal XML characters are removed. Set the channel's **inbound data type** to XML (or Raw) to parse it in a transformer.
+  ```xml
+    <attachments>
+      <attachment filename="result-12345.pdf" contentType="application/pdf" size="48213">JVBERi0xLjQK...</attachment>
+      <attachment filename="scan.tiff" contentType="image/tiff" size="31457280" omitted="tooLarge"/>
+    </attachments>
+  ```
+
+  `size` is the size of the file in bytes. An attachment larger than *Max attachment size* is listed with `omitted="tooLarge"` and without its content, so a huge file does not end up in the message database. A mail without attachments gets an empty `<attachments/>`. An attachment is a part marked as attachment (`Content-Disposition: attachment`), or a file without a `Content-Disposition` that is not text and not an image the HTML body shows. Inline parts, such as the images in an HTML mail, stay skipped. An attached mail (`.eml`) is one attachment with its raw text.
+
+  In a transformer, e.g. to write the PDF to a file or hand it to a destination:
+
+  ```javascript
+  for each (var attachment in msg['attachments']['attachment']) {
+      if (attachment.@contentType == 'application/pdf' && attachment.@omitted.length() == 0) {
+          var bytes = FileUtil.decode(attachment.toString());
+          FileUtil.write('/data/pdf/' + attachment.@filename, false, bytes);
+      }
+  }
+  ```
+
+The body is plain text only: in a `multipart/alternative` mail the `text/plain` part wins, HTML is converted to text only when there is no plain-text part, attachments (also with *Include*: they go in `<attachments>`) and other non-text parts are skipped, illegal XML characters are removed. Set the channel's **inbound data type** to XML (or Raw) to parse it in a transformer.
 
 ### Source map
 
@@ -115,6 +136,8 @@ Since 3.1.2 the plugin's jars are signed with the X Connections code-signing cer
 | Folder | *IMAP only.* Folder to read | `INBOX` |
 | Only unread | *IMAP only.* Fetch only mails that are not marked as read | on |
 | Include All Headers | also put every header of the mail in a `<headers>` element of the message | No |
+| Attachments | *Skip*: only the text of the mail is in the message. *Include*: also every attachment, base64 encoded, in an `<attachments>` element | Skip |
+| Max attachment size (KB) | *With Include.* A larger attachment is listed without its content. `0` is no limit | `10240` (10 MB) |
 | **After Processing** | | |
 | After processing action | what happens to a mail once it was handed to the channel. *None*: it stays as it is. *Mark as read* (IMAP): together with *Only unread* every mail is fetched once. *Move* (IMAP): to the *Move-to folder*, marked as read. *Delete*: removed from the server | IMAP: *Mark as read*; POP3: **None** |
 | Move-to folder | *IMAP, with Move.* Folder handled mail is moved to, e.g. `Processed` or `INBOX/Processed` (use the server's folder separator). Created when it does not exist; must not be the folder that is read | `Processed` |
@@ -126,6 +149,7 @@ Since 3.1.2 the plugin's jars are signed with the X Connections code-signing cer
 
 ## Important behavior
 
+- **Set the source's inbound data type to XML** (or Raw). A new channel starts with HL7 v2.x, which does not fit the `<email>` XML: the engine then parses the mail as HL7, and the message browser can log `[Fatal Error] ... The content of elements must consist of well-formed character data or markup.` Choose XML under *Set Data Types* on the Summary tab (or the source's transformer) before you deploy. If the destination needs HL7, build it in the transformer and set only the outbound data type to HL7 v2.x.
 - **POP3 has no memory of processed mail.** With the after processing action *None*, every poll dispatches every mail in the mailbox again. Test with a small test mailbox and choose *Delete* once the channel works.
 - **IMAP remembers what it has read.** With the defaults (*Only unread* on, after processing action *Mark as read*) every mail is fetched exactly once and stays in the mailbox as a read mail. A mail is only marked as read after the channel accepted it; a mail that could not be dispatched stays unread and is tried again on the next poll. Reading a mail does not mark it as read by itself.
 - If you turn *Only unread* off and neither mark, move nor delete, every poll dispatches every mail in the folder again.

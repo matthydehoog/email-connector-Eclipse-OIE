@@ -41,6 +41,10 @@ class EmailReceiverPropertiesTest {
         assertEquals("Error", imap.getErrorMoveToFolder());
         // No headers element unless asked for; channels saved before the setting load false as well.
         assertFalse(imap.isIncludeHeaders());
+        // Attachments are skipped unless asked for; then up to 10 MB each.
+        assertFalse(imap.isIncludeAttachments());
+        assertEquals("10240", imap.getMaxAttachmentSize());
+        assertEquals(10240L * 1024, imap.getMaxAttachmentBytes());
         // POP3 has no read flag.
         assertEquals(ACTION_NONE, new EmailReceiverProperties().getAfterProcessingAction());
     }
@@ -97,5 +101,28 @@ class EmailReceiverPropertiesTest {
         assertEquals("Processed", properties.getMoveToFolder());
         properties.setMoveToFolder("Done");
         assertEquals("Done", properties.getMoveToFolder());
+    }
+
+    @Test
+    void maxAttachmentSize() {
+        EmailReceiverProperties properties = new EmailReceiverProperties();
+        properties.setMaxAttachmentSize(null);
+        assertEquals("10240", properties.getMaxAttachmentSize());
+        properties.setMaxAttachmentSize(" 5 ");
+        assertEquals(5 * 1024, properties.getMaxAttachmentBytes());
+        properties.setMaxAttachmentSize("0");
+        assertEquals(0, properties.getMaxAttachmentBytes());
+        properties.setMaxAttachmentSize("");
+        assertEquals(0, properties.getMaxAttachmentBytes());
+        properties.setMaxAttachmentSize("1.5");
+        assertEquals(-1, properties.getMaxAttachmentBytes());
+        properties.setMaxAttachmentSize("-1");
+        assertEquals(-1, properties.getMaxAttachmentBytes());
+
+        assertTrue(EmailReceiverProperties.isValidMaxAttachmentSize(""));
+        assertTrue(EmailReceiverProperties.isValidMaxAttachmentSize("0"));
+        assertTrue(EmailReceiverProperties.isValidMaxAttachmentSize("20480"));
+        assertFalse(EmailReceiverProperties.isValidMaxAttachmentSize("10 MB"));
+        assertFalse(EmailReceiverProperties.isValidMaxAttachmentSize("-5"));
     }
 }

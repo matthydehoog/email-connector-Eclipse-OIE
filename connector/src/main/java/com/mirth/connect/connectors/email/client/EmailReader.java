@@ -60,6 +60,8 @@ public class EmailReader extends ConnectorSettingsPanel {
         properties.setErrorAction(selectedErrorAction());
         properties.setErrorMoveToFolder(errorMoveToFolderField.getText().trim());
         properties.setIncludeHeaders(includeHeadersYesRadio.isSelected());
+        properties.setIncludeAttachments(attachmentsIncludeRadio.isSelected());
+        properties.setMaxAttachmentSize(maxAttachmentSizeField.getText().trim());
 
         return properties;
     }
@@ -88,6 +90,12 @@ public class EmailReader extends ConnectorSettingsPanel {
             } else {
                 includeHeadersNoRadio.setSelected(true);
             }
+            if (props.isIncludeAttachments()) {
+                attachmentsIncludeRadio.setSelected(true);
+            } else {
+                attachmentsSkipRadio.setSelected(true);
+            }
+            maxAttachmentSizeField.setText(props.getMaxAttachmentSize());
         } finally {
             loading = false;
         }
@@ -151,6 +159,13 @@ public class EmailReader extends ConnectorSettingsPanel {
             }
         }
 
+        if (props.isIncludeAttachments() && !EmailReceiverProperties.isValidMaxAttachmentSize(props.getMaxAttachmentSize())) {
+            valid = false;
+            if (highlight) {
+                maxAttachmentSizeField.setBackground(UIConstants.INVALID_COLOR);
+            }
+        }
+
         return valid;
     }
 
@@ -162,6 +177,7 @@ public class EmailReader extends ConnectorSettingsPanel {
         folderField.setBackground(null);
         moveToFolderField.setBackground(null);
         errorMoveToFolderField.setBackground(null);
+        maxAttachmentSizeField.setBackground(null);
     }
 
     /**
@@ -286,6 +302,9 @@ public class EmailReader extends ConnectorSettingsPanel {
         boolean errorMove = errorMoveRadio.isSelected();
         errorMoveToFolderLabel.setEnabled(errorMove);
         errorMoveToFolderField.setEnabled(errorMove);
+        boolean includeAttachments = attachmentsIncludeRadio.isSelected();
+        maxAttachmentSizeLabel.setEnabled(includeAttachments);
+        maxAttachmentSizeField.setEnabled(includeAttachments);
     }
 
     /** A new IMAP channel should not fetch the same mail on every poll: switching to IMAP turns None into Mark as read. */
@@ -376,6 +395,17 @@ public class EmailReader extends ConnectorSettingsPanel {
         includeHeadersNoRadio.setSelected(true);
         ButtonGroup includeHeadersGroup = new ButtonGroup();
         includeHeadersPanel = radioPanel(includeHeadersGroup, includeHeadersYesRadio, includeHeadersNoRadio);
+
+        attachmentsLabel = new JLabel("Attachments:");
+        attachmentsSkipRadio = radio("Skip", "Leave the attachments out of the message; only the text of the mail is in it.");
+        attachmentsIncludeRadio = radio("Include", "Also put every attachment, base64 encoded, in an <attachments> element of the message. Decode one in a transformer with FileUtil.decode().");
+        attachmentsSkipRadio.setSelected(true);
+        ButtonGroup attachmentsGroup = new ButtonGroup();
+        attachmentsPanel = radioPanel(attachmentsGroup, attachmentsSkipRadio, attachmentsIncludeRadio);
+
+        maxAttachmentSizeLabel = new JLabel("Max Attachment Size (KB):");
+        maxAttachmentSizeField = new MirthTextField();
+        maxAttachmentSizeField.setToolTipText("A larger attachment is listed without its content, so a huge file does not end up in the message database. 0 is no limit.");
     }
 
     private MirthRadioButton radio(String text, String toolTip) {
@@ -420,6 +450,10 @@ public class EmailReader extends ConnectorSettingsPanel {
         add(unreadCheckBox, "wrap");
         add(includeHeadersLabel, "right");
         add(includeHeadersPanel, "wrap");
+        add(attachmentsLabel, "right");
+        add(attachmentsPanel, "wrap");
+        add(maxAttachmentSizeLabel, "right");
+        add(maxAttachmentSizeField, "w 75!, wrap");
         add(afterProcessingLabel, "right");
         add(afterProcessingPanel, "wrap");
         add(moveToFolderLabel, "right");
@@ -468,4 +502,10 @@ public class EmailReader extends ConnectorSettingsPanel {
     private JPanel includeHeadersPanel;
     private MirthRadioButton includeHeadersYesRadio;
     private MirthRadioButton includeHeadersNoRadio;
+    private JLabel attachmentsLabel;
+    private JPanel attachmentsPanel;
+    private MirthRadioButton attachmentsSkipRadio;
+    private MirthRadioButton attachmentsIncludeRadio;
+    private JLabel maxAttachmentSizeLabel;
+    private MirthTextField maxAttachmentSizeField;
 }
