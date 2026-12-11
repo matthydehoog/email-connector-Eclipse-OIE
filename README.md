@@ -149,6 +149,7 @@ Since 3.1.2 the plugin's jars are signed with the X Connections code-signing cer
 
 ## Important behavior
 
+- **Set the source's inbound data type to XML** (or Raw). A new channel starts with HL7 v2.x, which does not fit the `<email>` XML: the engine then parses the mail as HL7, and the message browser can log `[Fatal Error] ... The content of elements must consist of well-formed character data or markup.` Choose XML under *Set Data Types* on the Summary tab (or the source's transformer) before you deploy. If the destination needs HL7, build it in the transformer and set only the outbound data type to HL7 v2.x.
 - **POP3 has no memory of processed mail.** With the after processing action *None*, every poll dispatches every mail in the mailbox again. Test with a small test mailbox and choose *Delete* once the channel works.
 - **IMAP remembers what it has read.** With the defaults (*Only unread* on, after processing action *Mark as read*) every mail is fetched exactly once and stays in the mailbox as a read mail. A mail is only marked as read after the channel accepted it; a mail that could not be dispatched stays unread and is tried again on the next poll. Reading a mail does not mark it as read by itself.
 - If you turn *Only unread* off and neither mark, move nor delete, every poll dispatches every mail in the folder again.
