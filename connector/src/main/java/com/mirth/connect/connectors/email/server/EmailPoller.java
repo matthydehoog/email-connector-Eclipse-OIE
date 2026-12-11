@@ -79,6 +79,7 @@ public class EmailPoller {
     private final String errorAction;
     private final String errorMoveToFolderName;
     private final boolean includeHeaders;
+    private final boolean includeHtmlBody;
     private final boolean includeAttachments;
     private final String maxAttachmentSize;
     private final long maxAttachmentBytes;
@@ -100,6 +101,7 @@ public class EmailPoller {
         this.errorAction = properties.getErrorAction();
         this.errorMoveToFolderName = properties.getErrorMoveToFolder().trim();
         this.includeHeaders = properties.isIncludeHeaders();
+        this.includeHtmlBody = properties.isIncludeHtmlBody();
         this.includeAttachments = properties.isIncludeAttachments();
         this.maxAttachmentSize = properties.getMaxAttachmentSize().trim();
         this.maxAttachmentBytes = properties.getMaxAttachmentBytes();
@@ -170,7 +172,7 @@ public class EmailPoller {
                 Result result;
                 try {
                     ZoneId zone = ZoneId.systemDefault();
-                    String xml = toXml(message, zone, includeHeaders, includeAttachments, maxAttachmentBytes);
+                    String xml = toXml(message, zone, includeHeaders, includeHtmlBody, includeAttachments, maxAttachmentBytes);
                     result = handler.handle(xml, sourceMap(message, username + "@" + host, imap ? folderName : null, zone));
                 } catch (Exception e) {
                     logger.error("Failed to process one {} message", label, e);
@@ -407,9 +409,15 @@ public class EmailPoller {
         return toXml(message, ZoneId.systemDefault(), false);
     }
 
-    /** {@link #toXml(Message, ZoneId, boolean, boolean, long)} without the attachments. */
+    /** {@link #toXml(Message, ZoneId, boolean, boolean, boolean, long)} without the HTML body and the attachments. */
     static String toXml(Message message, ZoneId zone, boolean includeHeaders) throws MessagingException, IOException {
-        return toXml(message, zone, includeHeaders, false, 0);
+        return toXml(message, zone, includeHeaders, false, false, 0);
+    }
+
+    /** {@link #toXml(Message, ZoneId, boolean, boolean, boolean, long)} without the HTML body. */
+    static String toXml(Message message, ZoneId zone, boolean includeHeaders, boolean includeAttachments,
+            long maxAttachmentBytes) throws MessagingException, IOException {
+        return toXml(message, zone, includeHeaders, false, includeAttachments, maxAttachmentBytes);
     }
 
     /**
@@ -423,11 +431,13 @@ public class EmailPoller {
      * {@code receivedDateIso} are ISO 8601 in {@code zone}. A value the mail does not have is an empty element.
      *
      * @param includeHeaders also add a {@code headers} element with every header of the mail, in order
+     * @param includeHtmlBody also add an {@code htmlBody} element with the original HTML of the mail (see
+     *        {@link #extractHtml(Part)}), after the plain-text {@code body}; empty when the mail has no HTML
      * @param includeAttachments also add an {@code attachments} element with every attachment, base64 encoded
      * @param maxAttachmentBytes the largest attachment whose content is added; 0 for no limit
      */
-    static String toXml(Message message, ZoneId zone, boolean includeHeaders, boolean includeAttachments,
-            long maxAttachmentBytes) throws MessagingException, IOException {
+    static String toXml(Message message, ZoneId zone, boolean includeHeaders, boolean includeHtmlBody,
+            boolean includeAttachments, long maxAttachmentBytes) throws MessagingException, IOException {
         Date sent = message.getSentDate();
         Date received = receivedDate(message);
         StringBuilder xml = new StringBuilder();
@@ -447,6 +457,11 @@ public class EmailPoller {
         }
         String body = cleanText(extractText(message)).replace("]]>", "]]]]><![CDATA[>");
         xml.append("  <body><![CDATA[").append(body).append("]]></body>\n");
+        if (includeHtmlBody) {
+            String html = extractHtml(message);
+            html = html == null ? "" : removeInvalidXmlChars(html).replace("]]>", "]]]]><![CDATA[>");
+            xml.append("  <htmlBody><![CDATA[").append(html).append("]]></htmlBody>\n");
+        }
         if (includeAttachments) {
             appendAttachments(xml, message, maxAttachmentBytes);
         }
@@ -732,6 +747,37 @@ public class EmailPoller {
             return readText(part);
         }
         return "";
+    }
+
+    /**
+     * Returns the original HTML of a message, or null when it has none. In a multipart/alternative the
+     * last HTML version wins (the order goes from plainest to richest); in other multiparts (mixed,
+     * related) the first part with HTML. Attachments, also HTML files, are skipped.
+     */
+    static String extractHtml(Part part) throws MessagingException, IOException {
+        if (part.isMimeType("multipart/*")) {
+            boolean alternative = part.isMimeType("multipart/alternative");
+            String html = null;
+            Multipart multipart = openMultipart(part);
+            for (int i = 0; i < multipart.getCount(); i++) {
+                BodyPart bodyPart = multipart.getBodyPart(i);
+                if (isAttachment(bodyPart)) {
+                    continue;
+                }
+                String piece = extractHtml(bodyPart);
+                if (piece != null && !piece.isBlank()) {
+                    html = piece;
+                    if (!alternative) {
+                        break;
+                    }
+                }
+            }
+            return html;
+        }
+        if (part.isMimeType("text/html")) {
+            return readText(part);
+        }
+        return null;
     }
 
     private static Multipart openMultipart(Part part) throws MessagingException {

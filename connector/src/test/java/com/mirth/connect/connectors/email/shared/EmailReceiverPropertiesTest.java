@@ -125,4 +125,14 @@ class EmailReceiverPropertiesTest {
         assertFalse(EmailReceiverProperties.isValidMaxAttachmentSize("10 MB"));
         assertFalse(EmailReceiverProperties.isValidMaxAttachmentSize("-5"));
     }
+
+    @Test
+    void htmlBodyIsConvertedToTextByDefault() {
+        // Also the value of a channel saved before the setting existed (XStream leaves the primitive false).
+        assertFalse(new EmailReceiverProperties().isIncludeHtmlBody());
+        EmailReceiverProperties properties = new EmailReceiverProperties();
+        properties.setIncludeHtmlBody(true);
+        assertTrue(properties.isIncludeHtmlBody());
+        assertFalse(properties.equals(new EmailReceiverProperties()));
+    }
 }

@@ -44,6 +44,14 @@ The extension lives in [`connector/`](connector).
   ```
 
   In a transformer: `msg['headers']['header'].(@name == 'X-Sender-System').toString()`.
+- With **HTML Body** set to *Include as well* the message also has the original HTML of the mail, after the plain-text body, for mail whose structure (tables with results, links) matters:
+
+  ```xml
+    <body><![CDATA[ ...plain text... ]]></body>
+    <htmlBody><![CDATA[<html><body><table>...</table></body></html>]]></htmlBody>
+  ```
+
+  `<body>` stays the same plain text as with *Convert to text*. In a `multipart/alternative` mail the HTML version is taken; in other mails the first HTML part that is not an attachment. A mail without HTML gets an empty `<htmlBody>`. Characters illegal in XML are removed; nothing else is changed. In a transformer: `var html = msg['htmlBody'].toString();`.
 - With **Attachments** set to *Include* the message also has every attachment of the mail, base64 encoded, after the body:
 
   ```xml
@@ -136,6 +144,7 @@ Since 3.1.2 the plugin's jars are signed with the X Connections code-signing cer
 | Folder | *IMAP only.* Folder to read | `INBOX` |
 | Only unread | *IMAP only.* Fetch only mails that are not marked as read | on |
 | Include All Headers | also put every header of the mail in a `<headers>` element of the message | No |
+| HTML body | *Convert to text*: only the plain-text `<body>`, HTML converted to text when the mail has no text part. *Include as well*: also the original HTML in an `<htmlBody>` element | Convert to text |
 | Attachments | *Skip*: only the text of the mail is in the message. *Include*: also every attachment, base64 encoded, in an `<attachments>` element | Skip |
 | Max attachment size (KB) | *With Include.* A larger attachment is listed without its content. `0` is no limit | `10240` (10 MB) |
 | **After Processing** | | |

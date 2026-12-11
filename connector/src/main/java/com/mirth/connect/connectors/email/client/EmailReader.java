@@ -60,6 +60,7 @@ public class EmailReader extends ConnectorSettingsPanel {
         properties.setErrorAction(selectedErrorAction());
         properties.setErrorMoveToFolder(errorMoveToFolderField.getText().trim());
         properties.setIncludeHeaders(includeHeadersYesRadio.isSelected());
+        properties.setIncludeHtmlBody(htmlBodyIncludeRadio.isSelected());
         properties.setIncludeAttachments(attachmentsIncludeRadio.isSelected());
         properties.setMaxAttachmentSize(maxAttachmentSizeField.getText().trim());
 
@@ -89,6 +90,11 @@ public class EmailReader extends ConnectorSettingsPanel {
                 includeHeadersYesRadio.setSelected(true);
             } else {
                 includeHeadersNoRadio.setSelected(true);
+            }
+            if (props.isIncludeHtmlBody()) {
+                htmlBodyIncludeRadio.setSelected(true);
+            } else {
+                htmlBodyConvertRadio.setSelected(true);
             }
             if (props.isIncludeAttachments()) {
                 attachmentsIncludeRadio.setSelected(true);
@@ -396,6 +402,13 @@ public class EmailReader extends ConnectorSettingsPanel {
         ButtonGroup includeHeadersGroup = new ButtonGroup();
         includeHeadersPanel = radioPanel(includeHeadersGroup, includeHeadersYesRadio, includeHeadersNoRadio);
 
+        htmlBodyLabel = new JLabel("HTML Body:");
+        htmlBodyConvertRadio = radio("Convert to Text", "Only the plain-text <body>: the text part of the mail, or its HTML converted to text when it has no text part.");
+        htmlBodyIncludeRadio = radio("Include as Well", "Also put the original HTML of the mail in an <htmlBody> element, next to the plain-text <body>, so tables and links keep their structure.");
+        htmlBodyConvertRadio.setSelected(true);
+        ButtonGroup htmlBodyGroup = new ButtonGroup();
+        htmlBodyPanel = radioPanel(htmlBodyGroup, htmlBodyConvertRadio, htmlBodyIncludeRadio);
+
         attachmentsLabel = new JLabel("Attachments:");
         attachmentsSkipRadio = radio("Skip", "Leave the attachments out of the message; only the text of the mail is in it.");
         attachmentsIncludeRadio = radio("Include", "Also put every attachment, base64 encoded, in an <attachments> element of the message. Decode one in a transformer with FileUtil.decode().");
@@ -450,6 +463,8 @@ public class EmailReader extends ConnectorSettingsPanel {
         add(unreadCheckBox, "wrap");
         add(includeHeadersLabel, "right");
         add(includeHeadersPanel, "wrap");
+        add(htmlBodyLabel, "right");
+        add(htmlBodyPanel, "wrap");
         add(attachmentsLabel, "right");
         add(attachmentsPanel, "wrap");
         add(maxAttachmentSizeLabel, "right");
@@ -502,6 +517,10 @@ public class EmailReader extends ConnectorSettingsPanel {
     private JPanel includeHeadersPanel;
     private MirthRadioButton includeHeadersYesRadio;
     private MirthRadioButton includeHeadersNoRadio;
+    private JLabel htmlBodyLabel;
+    private JPanel htmlBodyPanel;
+    private MirthRadioButton htmlBodyConvertRadio;
+    private MirthRadioButton htmlBodyIncludeRadio;
     private JLabel attachmentsLabel;
     private JPanel attachmentsPanel;
     private MirthRadioButton attachmentsSkipRadio;

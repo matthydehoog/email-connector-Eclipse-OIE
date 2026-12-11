@@ -48,6 +48,10 @@ const DELETE = { value: "DELETE", label: "Delete" };
 const afterProcessingOptions = (p) => (isImap(p) ? [NONE, MARK_AS_READ, MOVE, DELETE] : [NONE, DELETE]);
 const errorOptions = (p) => (isImap(p) ? [NONE, MOVE, DELETE] : [NONE, DELETE]);
 const isMove = (p) => isImap(p) && p.afterProcessingAction === "MOVE";
+const HTML_BODY_OPTIONS = [
+  { value: false, label: "Convert to Text" },
+  { value: true, label: "Include as Well" }
+];
 const ATTACHMENT_OPTIONS = [
   { value: false, label: "Skip" },
   { value: true, label: "Include" }
@@ -107,6 +111,7 @@ export function createEmailReader(platform) {
         errorAction: "NONE",
         errorMoveToFolder: "Error",
         includeHeaders: false,
+        includeHtmlBody: false,
         includeAttachments: false,
         maxAttachmentSize: "10240"
       };
@@ -120,6 +125,9 @@ export function createEmailReader(platform) {
       // Missing in channels saved before 3.2.
       if (properties.includeHeaders == null) {
         properties.includeHeaders = false;
+      }
+      if (properties.includeHtmlBody == null) {
+        properties.includeHtmlBody = false;
       }
       if (properties.includeAttachments == null) {
         properties.includeAttachments = false;
@@ -173,6 +181,13 @@ export function createEmailReader(platform) {
               type: "radio",
               options: YES_NO,
               tooltip: "Also put every header of the mail (Received, X- headers, ...) in a <headers> element of the message."
+            },
+            {
+              key: "includeHtmlBody",
+              label: "HTML Body",
+              type: "radio",
+              options: HTML_BODY_OPTIONS,
+              tooltip: "Convert to Text: only the plain-text <body> (the text part, or the HTML converted to text). Include as Well: also the original HTML in an <htmlBody> element, so tables and links keep their structure."
             },
             {
               key: "includeAttachments",
