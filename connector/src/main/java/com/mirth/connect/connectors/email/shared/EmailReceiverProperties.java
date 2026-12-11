@@ -65,6 +65,8 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     private String errorMoveToFolder;
     // Message content (false in channels saved before 3.2: no headers element, as before)
     private boolean includeHeaders;
+    // HTML body (false in channels saved before 3.2: only the plain-text body, as before)
+    private boolean includeHtmlBody;
     // Attachments (false/null in channels saved before 3.2: attachments skipped, as before)
     private boolean includeAttachments;
     private String maxAttachmentSize;
@@ -90,6 +92,7 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         errorAction = ACTION_NONE;
         errorMoveToFolder = DEFAULT_ERROR_MOVE_TO_FOLDER;
         includeHeaders = false;
+        includeHtmlBody = false;
         includeAttachments = false;
         maxAttachmentSize = DEFAULT_MAX_ATTACHMENT_SIZE;
     }
@@ -210,6 +213,19 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
 
     public void setIncludeHeaders(boolean includeHeaders) {
         this.includeHeaders = includeHeaders;
+    }
+
+    /**
+     * HTML body: also put the original HTML of the mail in an {@code <htmlBody>} element, next to the
+     * plain-text {@code <body>} ("Include as well"). Off ("Convert to text": only the plain-text body) by
+     * default and for channels saved before this setting existed.
+     */
+    public boolean isIncludeHtmlBody() {
+        return includeHtmlBody;
+    }
+
+    public void setIncludeHtmlBody(boolean includeHtmlBody) {
+        this.includeHtmlBody = includeHtmlBody;
     }
 
     /**
@@ -362,7 +378,7 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     public int hashCode() {
         return java.util.Objects.hash(mailProtocol, host, port, useSsl, username, deleteAfterFetch, folder, unreadOnly, markAsRead,
                 afterProcessingAction, moveToFolder, errorAction, errorMoveToFolder, includeHeaders,
-                includeAttachments, maxAttachmentSize);
+                includeHtmlBody, includeAttachments, maxAttachmentSize);
     }
 
     // @formatter:off
@@ -398,6 +414,7 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         purgedProperties.put("afterProcessingAction", getAfterProcessingAction());
         purgedProperties.put("errorAction", getErrorAction());
         purgedProperties.put("includeHeaders", includeHeaders);
+        purgedProperties.put("includeHtmlBody", includeHtmlBody);
         purgedProperties.put("includeAttachments", includeAttachments);
         purgedProperties.put("maxAttachmentSize", getMaxAttachmentSize());
         return purgedProperties;
