@@ -17,9 +17,13 @@ import java.text.ParseException;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Date;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 
@@ -75,6 +79,9 @@ public class EmailPoller {
     private final String errorAction;
     private final String errorMoveToFolderName;
     private final boolean includeHeaders;
+    private final boolean includeAttachments;
+    private final String maxAttachmentSize;
+    private final long maxAttachmentBytes;
     /** For the tests: copy and delete even when the server supports MOVE. */
     boolean useMoveCommand = true;
 
@@ -93,6 +100,9 @@ public class EmailPoller {
         this.errorAction = properties.getErrorAction();
         this.errorMoveToFolderName = properties.getErrorMoveToFolder().trim();
         this.includeHeaders = properties.isIncludeHeaders();
+        this.includeAttachments = properties.isIncludeAttachments();
+        this.maxAttachmentSize = properties.getMaxAttachmentSize().trim();
+        this.maxAttachmentBytes = properties.getMaxAttachmentBytes();
     }
 
     /** What became of one mail handed to the {@link MessageHandler}. */
@@ -128,6 +138,10 @@ public class EmailPoller {
         // Every action but NONE changes the mailbox.
         boolean writable = !EmailReceiverProperties.ACTION_NONE.equals(afterProcessingAction)
                 || !EmailReceiverProperties.ACTION_NONE.equals(errorAction);
+        if (includeAttachments && maxAttachmentBytes < 0) {
+            throw new MessagingException("Max attachment size \"" + maxAttachmentSize
+                    + "\" is not a whole number of KB; enter 0 for no limit");
+        }
 
         Session session = Session.getInstance(mailProperties(protocol));
         Store store = null;
@@ -156,7 +170,7 @@ public class EmailPoller {
                 Result result;
                 try {
                     ZoneId zone = ZoneId.systemDefault();
-                    String xml = toXml(message, zone, includeHeaders);
+                    String xml = toXml(message, zone, includeHeaders, includeAttachments, maxAttachmentBytes);
                     result = handler.handle(xml, sourceMap(message, username + "@" + host, imap ? folderName : null, zone));
                 } catch (Exception e) {
                     logger.error("Failed to process one {} message", label, e);
@@ -393,6 +407,11 @@ public class EmailPoller {
         return toXml(message, ZoneId.systemDefault(), false);
     }
 
+    /** {@link #toXml(Message, ZoneId, boolean, boolean, long)} without the attachments. */
+    static String toXml(Message message, ZoneId zone, boolean includeHeaders) throws MessagingException, IOException {
+        return toXml(message, zone, includeHeaders, false, 0);
+    }
+
     /**
      * Serializes a JavaMail Message into a small, self-contained XML
      * document. This is deliberately simple - keep transformation logic
@@ -404,8 +423,11 @@ public class EmailPoller {
      * {@code receivedDateIso} are ISO 8601 in {@code zone}. A value the mail does not have is an empty element.
      *
      * @param includeHeaders also add a {@code headers} element with every header of the mail, in order
+     * @param includeAttachments also add an {@code attachments} element with every attachment, base64 encoded
+     * @param maxAttachmentBytes the largest attachment whose content is added; 0 for no limit
      */
-    static String toXml(Message message, ZoneId zone, boolean includeHeaders) throws MessagingException, IOException {
+    static String toXml(Message message, ZoneId zone, boolean includeHeaders, boolean includeAttachments,
+            long maxAttachmentBytes) throws MessagingException, IOException {
         Date sent = message.getSentDate();
         Date received = receivedDate(message);
         StringBuilder xml = new StringBuilder();
@@ -425,6 +447,9 @@ public class EmailPoller {
         }
         String body = cleanText(extractText(message)).replace("]]>", "]]]]><![CDATA[>");
         xml.append("  <body><![CDATA[").append(body).append("]]></body>\n");
+        if (includeAttachments) {
+            appendAttachments(xml, message, maxAttachmentBytes);
+        }
         xml.append("</email>\n");
         return xml.toString();
     }
@@ -439,6 +464,104 @@ public class EmailPoller {
                     .append(escape(decodeHeader(header.getValue()))).append("</header>\n");
         }
         xml.append("  </headers>\n");
+    }
+
+    /**
+     * {@code <attachments><attachment filename="..." contentType="..." size="...">base64</attachment>...</attachments>}:
+     * every attachment of the mail (see {@link #isAttachment(Part)}), in order. {@code size} is the decoded size in
+     * bytes. An attachment larger than {@code maxAttachmentBytes} (0: no limit) has no content and
+     * {@code omitted="tooLarge"}. Without attachments the element is empty.
+     */
+    private static void appendAttachments(StringBuilder xml, Message message, long maxAttachmentBytes)
+            throws MessagingException, IOException {
+        List<Part> attachments = new ArrayList<>();
+        collectAttachments(message, attachments);
+        if (attachments.isEmpty()) {
+            xml.append("  <attachments/>\n");
+            return;
+        }
+        xml.append("  <attachments>\n");
+        for (Part attachment : attachments) {
+            ByteArrayOutputStream content = new ByteArrayOutputStream();
+            long size = readUpTo(attachment, content, maxAttachmentBytes);
+            boolean tooLarge = maxAttachmentBytes > 0 && size > maxAttachmentBytes;
+            xml.append("    <attachment filename=\"").append(attribute(fileName(attachment)))
+                    .append("\" contentType=\"").append(attribute(baseType(attachment)))
+                    .append("\" size=\"").append(size).append('"');
+            if (tooLarge) {
+                logger.warn("Attachment {} ({} bytes) is larger than the max attachment size of {} bytes; its content is left out",
+                        fileName(attachment), size, maxAttachmentBytes);
+                xml.append(" omitted=\"tooLarge\"/>\n");
+            } else {
+                xml.append('>').append(Base64.getEncoder().encodeToString(content.toByteArray())).append("</attachment>\n");
+            }
+        }
+        xml.append("  </attachments>\n");
+    }
+
+    /** The attachments of a part and of the multiparts in it, in order. An attached mail is one attachment. */
+    private static void collectAttachments(Part part, List<Part> attachments) throws MessagingException {
+        if (isAttachment(part)) {
+            attachments.add(part);
+        } else if (part.isMimeType("multipart/*")) {
+            Multipart multipart = openMultipart(part);
+            for (int i = 0; i < multipart.getCount(); i++) {
+                collectAttachments(multipart.getBodyPart(i), attachments);
+            }
+        }
+    }
+
+    /**
+     * Copies the decoded content of a part to {@code out}, but stops copying (not counting) once it is larger
+     * than {@code max} bytes (0: no limit).
+     *
+     * @return the decoded size in bytes
+     */
+    private static long readUpTo(Part part, ByteArrayOutputStream out, long max) throws MessagingException, IOException {
+        long size = 0;
+        byte[] buffer = new byte[8192];
+        // Through the DataSource, like openMultipart: an attached mail (message/rfc822) comes as its raw text.
+        try (InputStream in = new MimePartDataSource((MimePart) part).getInputStream()) {
+            int n;
+            while ((n = in.read(buffer)) > 0) {
+                if (max <= 0 || size + n <= max) {
+                    out.write(buffer, 0, n);
+                } else if (size <= max) {
+                    out.reset();
+                }
+                size += n;
+            }
+        }
+        return size;
+    }
+
+    /** The file name of an attachment, decoded; empty when it has none. */
+    private static String fileName(Part part) throws MessagingException {
+        String name;
+        try {
+            name = part.getFileName();
+        } catch (MessagingException e) {
+            name = null;
+        }
+        return removeInvalidXmlChars(decodeHeader(name));
+    }
+
+    /** The content type without parameters, in lower case, e.g. application/pdf. */
+    private static String baseType(Part part) throws MessagingException {
+        String type = part.getContentType();
+        if (type == null) {
+            return "application/octet-stream";
+        }
+        try {
+            return new ContentType(type).getBaseType().toLowerCase(Locale.ROOT);
+        } catch (jakarta.mail.internet.ParseException e) {
+            int semicolon = type.indexOf(';');
+            return (semicolon < 0 ? type : type.substring(0, semicolon)).trim().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    private static String attribute(String value) {
+        return escape(value).replace("\"", "&quot;");
     }
 
     /** A header value on one line, with encoded words (=?UTF-8?Q?...?=) decoded. */
@@ -618,8 +741,35 @@ public class EmailPoller {
         return new MimeMultipart(new MimePartDataSource((MimePart) part));
     }
 
-    private static boolean isAttachment(Part part) throws MessagingException {
-        return Part.ATTACHMENT.equalsIgnoreCase(part.getDisposition());
+    /**
+     * A part marked as attachment ({@code Content-Disposition: attachment}), or a file without any
+     * Content-Disposition that is not shown in the body: a part with a file name that is not text, not a
+     * multipart and has no Content-ID (an image an HTML body refers to). Inline parts are not attachments.
+     */
+    static boolean isAttachment(Part part) throws MessagingException {
+        String disposition;
+        try {
+            disposition = part.getDisposition();
+        } catch (MessagingException e) {
+            disposition = null;
+        }
+        if (disposition != null) {
+            return Part.ATTACHMENT.equalsIgnoreCase(disposition);
+        }
+        if (part.isMimeType("text/*") || part.isMimeType("multipart/*")) {
+            return false;
+        }
+        String[] contentId = part.getHeader("Content-ID");
+        if (contentId != null && contentId.length > 0) {
+            return false;
+        }
+        String name;
+        try {
+            name = part.getFileName();
+        } catch (MessagingException e) {
+            name = null;
+        }
+        return name != null && !name.trim().isEmpty();
     }
 
     private static String readText(Part part) throws MessagingException, IOException {

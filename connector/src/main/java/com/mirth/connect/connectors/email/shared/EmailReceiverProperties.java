@@ -40,6 +40,8 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     public static final String ACTION_DELETE = "DELETE";
     public static final String DEFAULT_MOVE_TO_FOLDER = "Processed";
     public static final String DEFAULT_ERROR_MOVE_TO_FOLDER = "Error";
+    /** Default largest attachment, in KB, that is put in the message with Include attachments. */
+    public static final String DEFAULT_MAX_ATTACHMENT_SIZE = "10240";
 
     private PollConnectorProperties pollConnectorProperties;
     private SourceConnectorProperties sourceConnectorProperties;
@@ -63,6 +65,9 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     private String errorMoveToFolder;
     // Message content (false in channels saved before 3.2: no headers element, as before)
     private boolean includeHeaders;
+    // Attachments (false/null in channels saved before 3.2: attachments skipped, as before)
+    private boolean includeAttachments;
+    private String maxAttachmentSize;
 
     public EmailReceiverProperties() {
         pollConnectorProperties = new PollConnectorProperties();
@@ -85,6 +90,8 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         errorAction = ACTION_NONE;
         errorMoveToFolder = DEFAULT_ERROR_MOVE_TO_FOLDER;
         includeHeaders = false;
+        includeAttachments = false;
+        maxAttachmentSize = DEFAULT_MAX_ATTACHMENT_SIZE;
     }
 
     /** The default port of a mail protocol, with or without SSL. */
@@ -205,6 +212,58 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         this.includeHeaders = includeHeaders;
     }
 
+    /**
+     * Also put every attachment of the mail, base64 encoded, in an {@code <attachments>} element of the
+     * message XML. Off (attachments skipped) by default and for channels saved before this setting existed.
+     */
+    public boolean isIncludeAttachments() {
+        return includeAttachments;
+    }
+
+    public void setIncludeAttachments(boolean includeAttachments) {
+        this.includeAttachments = includeAttachments;
+    }
+
+    /**
+     * The largest attachment, in KB, whose content is put in the message; 0 or empty is no limit. A larger
+     * attachment is listed without its content. {@value #DEFAULT_MAX_ATTACHMENT_SIZE} for channels saved
+     * before this setting existed.
+     */
+    public String getMaxAttachmentSize() {
+        return maxAttachmentSize == null ? DEFAULT_MAX_ATTACHMENT_SIZE : maxAttachmentSize;
+    }
+
+    public void setMaxAttachmentSize(String maxAttachmentSize) {
+        this.maxAttachmentSize = maxAttachmentSize;
+    }
+
+    /** True for an empty value or a whole number of KB from 0 (no limit) up. */
+    public static boolean isValidMaxAttachmentSize(String value) {
+        return value == null || value.trim().isEmpty() || parseMaxAttachmentSize(value) >= 0;
+    }
+
+    /**
+     * {@link #getMaxAttachmentSize()} in bytes; 0 for no limit (also for an empty value), -1 when it is
+     * not a whole number of KB.
+     */
+    public long getMaxAttachmentBytes() {
+        String value = getMaxAttachmentSize().trim();
+        if (value.isEmpty()) {
+            return 0;
+        }
+        long kb = parseMaxAttachmentSize(value);
+        return kb < 0 ? -1 : kb * 1024;
+    }
+
+    private static long parseMaxAttachmentSize(String value) {
+        try {
+            long kb = Long.parseLong(value.trim());
+            return kb < 0 || kb > Long.MAX_VALUE / 1024 ? -1 : kb;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
     /** An action this protocol supports: POP3 can only delete; unknown values are NONE. */
     private String forProtocol(String action, boolean afterProcessing) {
         if (ACTION_DELETE.equals(action)) {
@@ -302,7 +361,8 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
     @Override
     public int hashCode() {
         return java.util.Objects.hash(mailProtocol, host, port, useSsl, username, deleteAfterFetch, folder, unreadOnly, markAsRead,
-                afterProcessingAction, moveToFolder, errorAction, errorMoveToFolder, includeHeaders);
+                afterProcessingAction, moveToFolder, errorAction, errorMoveToFolder, includeHeaders,
+                includeAttachments, maxAttachmentSize);
     }
 
     // @formatter:off
@@ -338,6 +398,8 @@ public class EmailReceiverProperties extends ConnectorProperties implements Poll
         purgedProperties.put("afterProcessingAction", getAfterProcessingAction());
         purgedProperties.put("errorAction", getErrorAction());
         purgedProperties.put("includeHeaders", includeHeaders);
+        purgedProperties.put("includeAttachments", includeAttachments);
+        purgedProperties.put("maxAttachmentSize", getMaxAttachmentSize());
         return purgedProperties;
     }
 }

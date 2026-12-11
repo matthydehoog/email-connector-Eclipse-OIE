@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +30,9 @@ import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -317,6 +320,81 @@ class EmailPollerGreenMailTest {
         });
 
         assertFalse(xmls.get(0).contains("<headers>"), xmls.get(0));
+    }
+
+    // --- Attachments (issue 4) -----------------------------------------------------------------
+
+    private void deliverWithPdf(String subject, byte[] pdf) throws MessagingException {
+        MimeMessage message = mail(subject);
+        MimeBodyPart text = new MimeBodyPart();
+        text.setText("See the attached report.", "UTF-8");
+        MimeBodyPart attachment = new MimeBodyPart();
+        attachment.setContent(pdf, "application/pdf");
+        attachment.setFileName("report.pdf");
+        attachment.setDisposition(MimeBodyPart.ATTACHMENT);
+        attachment.setHeader("Content-Transfer-Encoding", "base64");
+        message.setContent(new MimeMultipart(text, attachment));
+        message.saveChanges();
+        user.deliver(message);
+    }
+
+    private static List<String> xmls(EmailPoller poller) throws MessagingException {
+        List<String> xmls = new ArrayList<>();
+        poller.poll((xml, sourceMap) -> {
+            xmls.add(xml);
+            return DISPATCHED;
+        });
+        return xmls;
+    }
+
+    @Test
+    void imapIncludesAttachmentsWhenAskedFor() throws Exception {
+        byte[] pdf = "%PDF-1.4\n\u0000\u00ff binary".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        deliverWithPdf("Report", pdf);
+        EmailReceiverProperties properties = imap();
+        properties.setIncludeAttachments(true);
+
+        String xml = xmls(new EmailPoller(properties, port(properties))).get(0);
+
+        String expected = "<attachment filename=\"report.pdf\" contentType=\"application/pdf\" size=\"" + pdf.length + "\">"
+                + Base64.getEncoder().encodeToString(pdf) + "</attachment>";
+        assertTrue(xml.contains(expected), xml);
+        assertTrue(xml.contains("See the attached report."), xml);
+    }
+
+    @Test
+    void pop3LeavesTheContentOfALargeAttachmentOut() throws Exception {
+        deliverWithPdf("Report", new byte[2048 + 1]);
+        EmailReceiverProperties properties = pop3();
+        properties.setIncludeAttachments(true);
+        properties.setMaxAttachmentSize("2");
+
+        String xml = xmls(new EmailPoller(properties, port(properties))).get(0);
+
+        assertTrue(xml.contains("<attachment filename=\"report.pdf\" contentType=\"application/pdf\" size=\"2049\" omitted=\"tooLarge\"/>"), xml);
+    }
+
+    @Test
+    void attachmentsAreSkippedByDefault() throws Exception {
+        deliverWithPdf("Report", new byte[] {1, 2, 3});
+        EmailReceiverProperties properties = pop3();
+
+        String xml = xmls(new EmailPoller(properties, port(properties))).get(0);
+
+        assertFalse(xml.contains("<attachment"), xml);
+    }
+
+    @Test
+    void invalidMaxAttachmentSizeFailsThePoll() throws Exception {
+        deliver("First");
+        EmailReceiverProperties properties = imap();
+        properties.setIncludeAttachments(true);
+        properties.setMaxAttachmentSize("10 MB");
+
+        MessagingException e = assertThrows(MessagingException.class, () -> poll(properties));
+        assertTrue(e.getMessage().contains("10 MB"), e.getMessage());
+        // Nothing was dispatched or changed.
+        assertFalse(seen("First"));
     }
 
     @Test
